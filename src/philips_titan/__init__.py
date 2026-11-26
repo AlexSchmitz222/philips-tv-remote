@@ -12,13 +12,16 @@ from .client import (
 from .layout import MenuLayout
 from .models import KEYS, AmbilightState, AmbilightStyle, Volume
 from .pairing import PairingSession, pair_grant, pair_request
+from .quirks import TITAN_DEFAULT, Quirks, quirks_for
 
 __all__ = [
     "KEYS",
+    "TITAN_DEFAULT",
     "AmbilightState",
     "AmbilightStyle",
     "MenuLayout",
     "PairingSession",
+    "Quirks",
     "TitanAuthError",
     "TitanConnectionError",
     "TitanCooldownError",
@@ -29,4 +32,5 @@ __all__ = [
     "Volume",
     "pair_grant",
     "pair_request",
+    "quirks_for",
 ]

@@ -166,3 +166,33 @@ async def test_input_sensor_without_context(hass: HomeAssistant, fake_tv) -> Non
     fake_tv.context = ""  # TV answers but reports no level1
     await setup(hass)
     assert hass.states.get("sensor.65pqs8651_12_input").state == "unknown"
+
+
+async def test_quirks_from_chassis_and_in_diagnostics(
+    hass: HomeAssistant, fake_tv, hass_client
+) -> None:
+    from pytest_homeassistant_custom_component.components.diagnostics import (
+        get_diagnostics_for_config_entry,
+    )
+
+    entry = await setup(hass)
+    tv = entry.runtime_data.tv
+    assert tv.quirks.name.startswith("TPN266E")  # from the real encrypted model field
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+    assert diag["quirks"]["name"].startswith("TPN266E")
+    assert diag["quirks"]["unsafe_requests"] == ["GET ambilight/lounge"]
+    assert diag["menu"]["layout_detected"] is True
+    assert diag["menu"]["layout"]["style_node"] == [300, "MAIN_AMBILIGHT_STYLE"]
+    assert diag["menu"]["structure"]["node"]["node_id"] == 1
+
+
+async def test_quirks_loaded_when_tv_was_off_at_setup(
+    hass: HomeAssistant, fake_tv
+) -> None:
+    fake_tv.on = False
+    entry = await setup(hass)
+    coordinator = entry.runtime_data
+    assert coordinator.tv.quirks.name.startswith("Titan OS (default")
+    fake_tv.on = True
+    await coordinator.async_refresh()
+    assert coordinator.tv.quirks.name.startswith("TPN266E")

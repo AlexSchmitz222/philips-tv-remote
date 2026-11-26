@@ -152,6 +152,15 @@ sequence:
 3. The credentials are deleted with the entry. If the TV lists paired devices or apps in its settings, you
    can also remove the pairing there (not verified whether Titan OS offers this).
 
+## Adding another TV model
+What the TV reports itself (menu nodes, styles, slider ranges) is detected automatically. Behaviour that can
+only be found by testing (requests that hang the API, request spacing, how muting works) is defined per chassis
+in [`quirks.py`](src/philips_titan/quirks.py); unknown models get the most cautious settings known so far.
+
+To report a model: download the diagnostics (they contain chassis, firmware, the detected menu layout and the
+menu structure, but no credentials, MAC, IP or serial number) and attach them to an issue, together with what
+works and what doesn't.
+
 ## Releases
 Versions are listed in [CHANGELOG.md](CHANGELOG.md). To release:
 1. Bump `version` in `custom_components/philips_titan/manifest.json` (and `pyproject.toml`), add a

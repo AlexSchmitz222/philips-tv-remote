@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Per-model quirks** (`quirks.py`): request spacing, refused requests and how muting works are defined per
+  chassis (entry `TPN266E` for the 65PQS8651); unknown models get the cautious defaults. Applied as soon as the
+  chassis is known, also if the TV was off at setup.
+- Diagnostics include the applied quirks, the detected menu layout and the menu structure, so reports for other
+  models contain what is needed for a new entry.
 - **Requires Home Assistant 2026.10** (tested version; Python 3.14). The code now follows the
   Home Assistant core lint and format rules (`ruff.toml`, taken from HA core): `probatio`
   instead of `voluptuous`, no `from __future__ import annotations`, docstrings everywhere.

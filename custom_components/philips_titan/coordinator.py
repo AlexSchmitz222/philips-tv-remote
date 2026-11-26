@@ -26,6 +26,7 @@ from .const import (
 )
 from .titan import AmbilightState, TitanTV, Volume
 from .titan.client import TitanAuthError, TitanError, TitanUnreachableError
+from .titan.quirks import quirks_for
 from .titan.system import system_info
 from .titan.wol import wake
 
@@ -96,11 +97,15 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
         self._layout_loaded = True
 
     async def async_load_system_info(self) -> None:
-        """Model/serial for the device registry (one unauthenticated GET)."""
+        """Read model/serial (one unauthenticated GET) and apply the model's quirks."""
         try:
             self.system_info = system_info(await self.tv.system())
         except TitanError as err:
             LOGGER.debug("No system info (TV off?): %s", err)
+            return
+        quirks = quirks_for(self.system_info.get("model"))
+        self.tv.apply_quirks(quirks)
+        LOGGER.debug("Using quirks: %s", quirks.name)
 
     @property
     def push_says_off(self) -> bool:
@@ -145,7 +150,7 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
             return TitanData(on=False)
         try:
             if not self._layout_loaded:
-                await self._load_layout()
+                await self._first_contact()
             ambilight = await self.tv.ambilight_state()
             volume = await self.tv.volume()
             context = await self.tv.get("context")
@@ -163,19 +168,8 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
         was_off = self.data is not None and not self.data.on
         if ambilight.on and ambilight.style:
             self.last_style_key = ambilight.style.key
-            # After standby the TV shows its menu colour, not the lounge colour.
-            if (
-                was_off
-                and ambilight.style == self.tv.layout.fixed_colour
-                and self.lounge_hs
-            ):
-                LOGGER.debug(
-                    "TV is back on, re-sending lounge colour %s", self.lounge_hs
-                )
-                try:
-                    await self.send_lounge_colour(ambilight)
-                except TitanError as err:
-                    LOGGER.warning("Could not restore lounge colour: %s", err)
+            if was_off:
+                await self._restore_lounge_colour(ambilight)
         raw = context if isinstance(context, dict) else None
         if raw and raw.get("level1"):
             self._context = raw["level1"]
@@ -186,6 +180,22 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
             context=self._context,
             context_raw=raw,
         )
+
+    async def _first_contact(self) -> None:
+        """Detect the menu layout and, if still unknown, the model's quirks."""
+        await self._load_layout()
+        if not self.system_info:  # TV was off at setup
+            await self.async_load_system_info()
+
+    async def _restore_lounge_colour(self, ambilight: AmbilightState) -> None:
+        """Re-send the fixed colour: after standby the TV shows its menu colour."""
+        if ambilight.style != self.tv.layout.fixed_colour or not self.lounge_hs:
+            return
+        LOGGER.debug("TV is back on, re-sending lounge colour %s", self.lounge_hs)
+        try:
+            await self.send_lounge_colour(ambilight)
+        except TitanError as err:
+            LOGGER.warning("Could not restore lounge colour: %s", err)
 
     async def send_lounge_colour(self, current: AmbilightState | None) -> None:
         """Send the remembered fixed colour (switches to fixed colour if needed)."""

@@ -7,7 +7,7 @@ Status: **ok** = tested and works · **404** = does not exist · **DANGEROUS** =
 - Spacing (enforced by `TitanTV`): reads ≥ 0.5 s, setting writes ≥ 1.5 s, keys ≥ 1 s (see the load tests).
 - After a timeout, send nothing else (client pause 30 s → 300 s).
 - Probe unknown endpoints **one at a time**: `titan dump --only <path>`.
-- Dangerous requests are listed in `client.UNSAFE_REQUESTS` and refused by the client.
+- Dangerous requests and the request spacing are per model in `quirks.py` (`unsafe_requests`, refused by the client before anything is sent).
 
 ## Reading (GET)
 | Path | Status | Notes |

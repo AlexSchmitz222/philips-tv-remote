@@ -725,3 +725,58 @@ def test_pairing_request_and_grant(fake):
                 )
             )
         )
+
+
+# ---------------------------------------------------------------- quirks
+
+
+def test_quirks_lookup():
+    from philips_titan.quirks import TITAN_DEFAULT, quirks_for
+
+    assert quirks_for("TPN266E").name.startswith("TPN266E")
+    assert quirks_for(" tpn266e ").name.startswith("TPN266E")
+    assert quirks_for("TPN999X") is TITAN_DEFAULT
+    assert quirks_for(None) is TITAN_DEFAULT
+    # unknown models are never treated less carefully than the known one
+    known = quirks_for("TPN266E")
+    assert TITAN_DEFAULT.unsafe_requests.keys() >= known.unsafe_requests.keys()
+    assert TITAN_DEFAULT.write_interval >= known.write_interval
+
+
+def test_apply_quirks_keeps_explicit_intervals():
+    from dataclasses import replace
+
+    from philips_titan.quirks import TITAN_DEFAULT
+
+    tv = TitanTV("tv", write_interval=0)
+    assert tv.write_interval == 0 and tv.min_interval == TITAN_DEFAULT.min_interval
+    tv.apply_quirks(replace(TITAN_DEFAULT, name="x", write_interval=9, key_interval=7))
+    assert tv.write_interval == 0  # explicit value wins
+    assert tv.key_interval == 7 and tv.quirks.name == "x"
+
+
+def test_quirk_controls_unsafe_requests_and_mute(fake):
+    from dataclasses import replace
+
+    from philips_titan.quirks import TITAN_DEFAULT
+
+    async def go():
+        tv = make_tv(fake)
+        tv.apply_quirks(
+            replace(
+                TITAN_DEFAULT,
+                name="flag-model",
+                unsafe_requests={("GET", "audio/volume"): "test"},
+                mute_flag_ignored=False,
+            )
+        )
+        with pytest.raises(TitanUnsafeRequestError):
+            await tv.get("audio/volume")
+        from philips_titan.models import Volume
+
+        await tv.set_muted(True, Volume(current=16, muted=False))
+
+    run(go())
+    # muted via the audio/volume flag instead of the Mute key
+    assert fake.log[-1] == ("POST", "audio/volume", {"muted": True, "current": 16})
+    assert not any(p == "input/key" for _, p, _ in fake.log)

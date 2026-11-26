@@ -35,7 +35,7 @@ DUMP_GET = [
     "ambilight/topology",
     "ambilight/currentconfiguration",
     "ambilight/supportedstyles",
-    # "ambilight/lounge" - GET hängt die API auf, siehe client.UNSAFE_REQUESTS
+    # "ambilight/lounge" - GET hängt die API auf, siehe quirks.TITAN_DEFAULT
     "ambilight/cached",
     "ambilight/measured",
     "ambilight/processed",

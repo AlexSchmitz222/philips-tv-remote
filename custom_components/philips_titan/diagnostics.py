@@ -8,6 +8,7 @@ from homeassistant.const import CONF_HOST, CONF_MAC, CONF_PASSWORD, CONF_USERNAM
 from homeassistant.core import HomeAssistant
 
 from .coordinator import TitanConfigEntry
+from .titan.layout import MenuLayout
 
 TO_REDACT = {
     CONF_PASSWORD,
@@ -48,10 +49,33 @@ async def async_get_config_entry_diagnostics(
             "enabled": bool(entry.options.get("mqtt_username")),
             "connected": coordinator.mqtt_connected,
         },
+        "quirks": {
+            "name": tv.quirks.name,
+            "unsafe_requests": [f"{m} {p}" for m, p in tv.quirks.unsafe_requests],
+            "mute_flag_ignored": tv.quirks.mute_flag_ignored,
+        },
+        # what is needed to support another model (see docs/api.md, quirks.py)
+        "menu": {
+            "layout_detected": tv.layout.detected,
+            "layout": _layout_summary(tv.layout),
+            "structure": tv.menu_structure_raw,
+        },
         "client": {
             "min_interval": tv.min_interval,
             "write_interval": tv.write_interval,
             "key_interval": tv.key_interval,
             "cooldown_remaining_s": round(tv.cooldown_remaining, 1),
         },
+    }
+
+
+def _layout_summary(layout: MenuLayout) -> dict[str, Any]:
+    """Return the detected Ambilight menu nodes and styles (no identifiers)."""
+    return {
+        "style_node": [layout.style.id, layout.style.sid],
+        "off_node": layout.off,
+        "categories": [[n.id, n.sid] for n in layout.categories],
+        "brightness": asdict(layout.brightness) if layout.brightness else None,
+        "saturation": asdict(layout.saturation) if layout.saturation else None,
+        "styles": [[s.key, s.name, s.category, s.item] for s in layout.styles],
     }

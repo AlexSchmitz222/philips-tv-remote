@@ -152,6 +152,16 @@ sequence:
    gekoppelter Geräte oder Apps an, lässt sich die Kopplung dort zusätzlich entfernen (nicht geprüft, ob Titan OS
    das anbietet).
 
+## Weitere Fernsehmodelle
+Was der Fernseher selbst meldet (Menüknoten, Stile, Reglerbereiche), wird automatisch erkannt. Verhalten, das man
+nur durch Ausprobieren kennt (Anfragen, die die API aufhängen, Abstände zwischen Anfragen, wie Stummschalten
+funktioniert), ist je Chassis in [`quirks.py`](src/philips_titan/quirks.py) hinterlegt. Unbekannte Modelle
+bekommen die vorsichtigsten bisher bekannten Einstellungen.
+
+Ein Modell melden: Diagnose herunterladen (enthält Chassis, Firmware, erkanntes Menü-Layout und Menüstruktur,
+aber keine Zugangsdaten, MAC, IP oder Seriennummer) und mit einer Beschreibung, was geht und was nicht, an ein
+Issue anhängen.
+
 ## Releases
 Versionen stehen in [CHANGELOG.md](CHANGELOG.md). Neue Version:
 1. `version` in `custom_components/philips_titan/manifest.json` (und `pyproject.toml`) erhöhen,

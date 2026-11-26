@@ -20,20 +20,12 @@ import httpx
 from . import models as m
 from .layout import MenuLayout
 from .models import AmbilightState, Volume
+from .quirks import TITAN_DEFAULT, Quirks
 
 DEFAULT_PORT = 1926
 API_VERSION = 6
-DEFAULT_MIN_INTERVAL = (
-    0.5  # between any two requests; reads stress-tested fine at 0.25 s
-)
-# Writes need far more room: the TV re-applies Ambilight/menu state and
-# crashed when settings were changed in quick succession (2026-11-24, HA
-# with 0.5 s for everything). The original notes said 1.5-2 s.
-# Write stress test 2026-11-25: brightness and style writes fine at 1.0-1.5 s;
-# category switches + lounge colour at 1.0 s: one write took 1.2 s (others
-# ~0.02 s) -> 1.5 s keeps a margin.
-WRITE_INTERVAL = 1.5  # between two setting writes (menu update, ambilight, volume)
-KEY_INTERVAL = 1.0  # between two remote keys (untested below; conservative)
+# Request spacing and refused requests come from the model's quirks
+# (quirks.py); the reasoning and measurements are in docs/api.md.
 # POSTs that only read
 READ_POSTS = frozenset({"menuitems/settings/current", "pair/request", "pair/grant"})
 DEFAULT_TIMEOUT = 10.0
@@ -43,11 +35,6 @@ CONNECT_TIMEOUT = 4.0  # in standby the TV is not reachable at all
 # Requests fail fast during a growing cooldown instead.
 COOLDOWN_START = 30.0
 COOLDOWN_MAX = 300.0
-
-# Requests known to wedge the API on Titan OS. They are refused client-side.
-UNSAFE_REQUESTS: dict[tuple[str, str], str] = {
-    ("GET", "ambilight/lounge"): "hängte die API auf (Dump 2026-11-24, PQS8651)",
-}
 
 
 class TitanError(Exception):
@@ -94,18 +81,33 @@ class TitanTV:
         password: str | None = None,
         *,
         port: int = DEFAULT_PORT,
-        min_interval: float = DEFAULT_MIN_INTERVAL,
-        write_interval: float = WRITE_INTERVAL,
-        key_interval: float = KEY_INTERVAL,
+        quirks: Quirks = TITAN_DEFAULT,
+        min_interval: float | None = None,
+        write_interval: float | None = None,
+        key_interval: float | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        """Initialize the client (no request is sent yet)."""
+        """Initialize the client (no request is sent yet).
+
+        Explicit intervals override the ones from ``quirks`` (also when other
+        quirks are applied later).
+        """
         self.host = host
         self.base_url = f"https://{host}:{port}/{API_VERSION}/"
-        self.min_interval = min_interval
-        self.write_interval = write_interval
-        self.key_interval = key_interval
+        self._interval_overrides = {
+            k: v
+            for k, v in (
+                ("min_interval", min_interval),
+                ("write_interval", write_interval),
+                ("key_interval", key_interval),
+            )
+            if v is not None
+        }
+        self.min_interval = self.write_interval = self.key_interval = 0.0
+        self.quirks = quirks
+        self.apply_quirks(quirks)
+        self.menu_structure_raw: dict[str, Any] | None = None
         self._last_write = 0.0
         self.layout = MenuLayout.default()
         self._auth = httpx.DigestAuth(username, password or "") if username else None
@@ -132,6 +134,13 @@ class TitanTV:
         """Close the client."""
         await self.close()
 
+    def apply_quirks(self, quirks: Quirks) -> None:
+        """Use the behaviour of a specific model (see quirks.py)."""
+        self.quirks = quirks
+        for name in ("min_interval", "write_interval", "key_interval"):
+            value = self._interval_overrides.get(name, getattr(quirks, name))
+            setattr(self, name, value)
+
     @property
     def cooldown_remaining(self) -> float:
         """Seconds until requests are allowed again after an API hang (0 if none)."""
@@ -155,7 +164,7 @@ class TitanTV:
     ) -> Any:
         """Send one throttled request and return the decoded JSON (or None)."""
         path = path.strip("/")
-        reason = UNSAFE_REQUESTS.get((method.upper(), path))
+        reason = self.quirks.unsafe_requests.get((method.upper(), path))
         if reason and not allow_unsafe:
             raise TitanUnsafeRequestError(f"{method} {path} gesperrt: {reason}")
         content, headers = _encode_body(body)
@@ -269,7 +278,8 @@ class TitanTV:
 
         Keeps the default layout if the structure can't be read.
         """
-        self.layout = MenuLayout.from_structure(await self.menu_structure())
+        self.menu_structure_raw = await self.menu_structure()
+        self.layout = MenuLayout.from_structure(self.menu_structure_raw)
         return self.layout
 
     async def ambilight_state(self) -> AmbilightState:
@@ -399,13 +409,19 @@ class TitanTV:
     async def set_muted(self, muted: bool, current: Volume | None = None) -> None:
         """Mute or unmute.
 
-        ``audio/volume`` ignores the ``muted`` flag on Titan OS, so this toggles
+        Where ``audio/volume`` ignores the ``muted`` flag (quirk), this toggles
         with the Mute key, and only if the state differs.
         """
         if current is None:
             current = await self.volume()
-        if current.muted != muted:
+        if current.muted == muted:
+            return
+        if self.quirks.mute_flag_ignored:
             await self.send_key("Mute")
+        else:
+            await self.post(
+                "audio/volume", {"muted": muted, "current": current.current}
+            )
 
     async def notify_change(
         self, state: dict[str, Any] | None = None, timeout: float = 30.0
@@ -477,7 +493,7 @@ class TitanTV:
         """Type a channel number with the digit keys.
 
         The TV switches after its own entry timeout. Keys are throttled by
-        KEY_INTERVAL.
+        ``key_interval``.
         """
         digits = str(number).strip()
         if not digits.isdigit() or len(digits) > 4:
