@@ -11,22 +11,22 @@ from .client import (
 )
 from .layout import MenuLayout
 from .models import KEYS, AmbilightState, AmbilightStyle, Volume
-from .pairing import PairingSession, pair_request, pair_grant
+from .pairing import PairingSession, pair_grant, pair_request
 
 __all__ = [
-    "TitanTV",
-    "TitanError",
+    "KEYS",
+    "AmbilightState",
+    "AmbilightStyle",
+    "MenuLayout",
+    "PairingSession",
     "TitanAuthError",
     "TitanConnectionError",
     "TitanCooldownError",
-    "TitanUnsafeRequestError",
+    "TitanError",
+    "TitanTV",
     "TitanUnreachableError",
-    "PairingSession",
-    "pair_request",
-    "pair_grant",
-    "AmbilightState",
-    "AmbilightStyle",
+    "TitanUnsafeRequestError",
     "Volume",
-    "MenuLayout",
-    "KEYS",
+    "pair_grant",
+    "pair_request",
 ]

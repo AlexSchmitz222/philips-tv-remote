@@ -1,11 +1,9 @@
-"""Coordinator – the only place that reads from the TV.
+"""Coordinator - the only place that reads from the TV.
 
 Polls every ``scan_interval`` (default 5 s): ambilight state, volume and
 activity context. No ``notifychange`` long-poll: abandoned long-polls pile
 up on the TV until the service answers 503 (see docs/api.md).
 """
-
-from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -34,6 +32,8 @@ from .titan.wol import wake
 
 @dataclass
 class TitanData:
+    """State of the TV as seen by the coordinator."""
+
     on: bool
     ambilight: AmbilightState | None = None
     volume: Volume | None = None
@@ -45,9 +45,14 @@ type TitanConfigEntry = ConfigEntry[TitanCoordinator]
 
 
 class TitanCoordinator(DataUpdateCoordinator[TitanData]):
+    """Polls the TV and holds its state."""
+
     config_entry: TitanConfigEntry
 
-    def __init__(self, hass: HomeAssistant, entry: TitanConfigEntry, tv: TitanTV) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: TitanConfigEntry, tv: TitanTV
+    ) -> None:
+        """Initialize the coordinator."""
         super().__init__(
             hass,
             LOGGER,
@@ -57,7 +62,9 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
                 seconds=entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
             ),
             # refreshes after commands should show up right away
-            request_refresh_debouncer=Debouncer(hass, LOGGER, cooldown=1.0, immediate=True),
+            request_refresh_debouncer=Debouncer(
+                hass, LOGGER, cooldown=1.0, immediate=True
+            ),
         )
         self.tv = tv
         # Fixed colour set via ambilight/lounge. It cannot be read back
@@ -73,8 +80,11 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
         self._push_power: str | None = None
 
     async def _load_layout(self) -> None:
-        """Detect the Ambilight menu layout once (one GET). Raises
-        TitanUnreachableError when the TV is off -> retried on the next poll."""
+        """Detect the Ambilight menu layout once (one GET).
+
+        Raises TitanUnreachableError when the TV is off; then it is retried on
+        the next poll.
+        """
         try:
             layout = await self.tv.load_menu_layout()
         except TitanUnreachableError:
@@ -94,12 +104,16 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
 
     @property
     def push_says_off(self) -> bool:
-        """MQTT reported standby. Trusted only while the connection is up:
-        right after switching off, JointSpace still answers for a few seconds."""
+        """Return True if MQTT reported standby.
+
+        Trusted only while the connection is up: right after switching off,
+        JointSpace still answers for a few seconds.
+        """
         return self.mqtt_connected and self._push_power in MQTT_OFF_STATES
 
     @callback
     def handle_mqtt_connection(self, connected: bool) -> None:
+        """Track the MQTT connection state."""
         if connected != self.mqtt_connected:
             # once per change, not on every reconnect attempt (log-when-unavailable)
             LOGGER.info("MQTT push %s", "connected" if connected else "disconnected")
@@ -109,8 +123,10 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
 
     @callback
     def handle_push(self, topic: str, payload: dict[str, Any]) -> None:
-        """Push message from the TV (event loop). Never sends anything itself
-        except a normal, debounced refresh."""
+        """Handle a push message from the TV (runs in the event loop).
+
+        Never sends anything itself except a normal, debounced refresh.
+        """
         if topic == "state/power":
             power = payload.get("power")
             self._push_power = power
@@ -148,8 +164,14 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
         if ambilight.on and ambilight.style:
             self.last_style_key = ambilight.style.key
             # After standby the TV shows its menu colour, not the lounge colour.
-            if was_off and ambilight.style == self.tv.layout.fixed_colour and self.lounge_hs:
-                LOGGER.debug("TV is back on, re-sending lounge colour %s", self.lounge_hs)
+            if (
+                was_off
+                and ambilight.style == self.tv.layout.fixed_colour
+                and self.lounge_hs
+            ):
+                LOGGER.debug(
+                    "TV is back on, re-sending lounge colour %s", self.lounge_hs
+                )
                 try:
                     await self.send_lounge_colour(ambilight)
                 except TitanError as err:
@@ -166,11 +188,15 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
         )
 
     async def send_lounge_colour(self, current: AmbilightState | None) -> None:
+        """Send the remembered fixed colour (switches to fixed colour if needed)."""
         h, s = self.lounge_hs or (0.0, 0.0)
-        await self.tv.set_ambilight_colour(round(h * 255 / 360), round(s * 255 / 100), 255, current)
+        await self.tv.set_ambilight_colour(
+            round(h * 255 / 360), round(s * 255 / 100), 255, current
+        )
 
     @property
     def mac(self) -> str | None:
+        """Return the MAC address used for Wake-on-LAN."""
         return self.config_entry.data.get(CONF_MAC)
 
     async def async_wake(self) -> None:
@@ -188,11 +214,15 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
         )
 
     async def async_standby(self) -> None:
+        """Put the TV into standby and show it as off right away."""
         await self.tv.standby()
         # The API is gone right after this; reflect it without polling.
         self.async_set_updated_data(TitanData(on=False))
 
-    def set_volume_optimistic(self, current: int | None = None, muted: bool | None = None) -> None:
+    def set_volume_optimistic(
+        self, current: int | None = None, muted: bool | None = None
+    ) -> None:
+        """Show a volume change before the next poll confirms it."""
         if self.data and self.data.volume:
             vol = replace(
                 self.data.volume,
@@ -203,7 +233,9 @@ class TitanCoordinator(DataUpdateCoordinator[TitanData]):
 
     def set_ambilight_optimistic(self, **changes: Any) -> None:
         """Reflect a command immediately; the next poll confirms it.
-        (Refreshes are debounced to protect the TV, so they may lag.)"""
+
+        Refreshes are debounced to protect the TV, so they may lag.
+        """
         if self.data and self.data.ambilight:
             amb = replace(self.data.ambilight, **changes)
             if amb.on and amb.style:

@@ -1,32 +1,31 @@
 """Command line tool for exploring the TV's API.
 
-    titan info                      # unauthenticated /system
-    titan pair                      # interactive pairing, writes credentials.json
-    titan get ambilight/mode
-    titan post ambilight/lounge '{"color": {...}}'   (or @file.json)
-    titan dump                      # read-only survey of known endpoints -> dumps/
+titan info                      # unauthenticated /system
+titan pair                      # interactive pairing, writes credentials.json
+titan get ambilight/mode
+titan post ambilight/lounge '{"color": {...}}'   (or @file.json)
+titan dump                      # read-only survey of known endpoints -> dumps/
 """
-
-from __future__ import annotations
 
 import argparse
 import asyncio
 import json
+from pathlib import Path
 import sys
 import time
-from pathlib import Path
 from typing import Any
 
 from .client import TitanConnectionError, TitanError, TitanTV, TitanUnsafeRequestError
 from .layout import MenuLayout
 from .models import KEYS
 from .pairing import pair_grant, pair_request
+from .wol import wake
 
 DEFAULT_HOST = "192.168.178.78"
 CRED_FILE = Path("credentials.json")
 
 # Read-only GET endpoints known from other JointSpace v6 clients. Not all of
-# them exist on Titan OS – finding out which ones do is the point of `dump`.
+# them exist on Titan OS - finding out which ones do is the point of `dump`.
 DUMP_GET = [
     "system",
     "powerstate",
@@ -36,7 +35,7 @@ DUMP_GET = [
     "ambilight/topology",
     "ambilight/currentconfiguration",
     "ambilight/supportedstyles",
-    # "ambilight/lounge" – GET hängt die API auf, siehe client.UNSAFE_REQUESTS
+    # "ambilight/lounge" - GET hängt die API auf, siehe client.UNSAFE_REQUESTS
     "ambilight/cached",
     "ambilight/measured",
     "ambilight/processed",
@@ -90,11 +89,13 @@ def _collect_node_ids(node: Any, out: list[int]) -> None:
 
 
 async def cmd_info(args: argparse.Namespace) -> None:
+    """Print GET /system (no pairing needed)."""
     async with _make_tv(args, auth=False) as tv:
         _print(await tv.system())
 
 
 async def cmd_pair(args: argparse.Namespace) -> None:
+    """Pair interactively and store the credentials."""
     async with _make_tv(args, auth=False) as tv:
         session = await pair_request(tv)
         print(f"PIN wird am Fernseher angezeigt (Timeout: {session.timeout} s).")
@@ -103,7 +104,11 @@ async def cmd_pair(args: argparse.Namespace) -> None:
         _print(result)
         args.credentials.write_text(
             json.dumps(
-                {"host": tv.host, "username": session.username, "password": session.password},
+                {
+                    "host": tv.host,
+                    "username": session.username,
+                    "password": session.password,
+                },
                 indent=2,
             )
         )
@@ -115,11 +120,13 @@ async def cmd_pair(args: argparse.Namespace) -> None:
 
 
 async def cmd_get(args: argparse.Namespace) -> None:
+    """Send a GET request and print the answer."""
     async with _make_tv(args) as tv:
         _print(await tv.get(args.path))
 
 
 async def cmd_post(args: argparse.Namespace) -> None:
+    """Send a POST request and print the answer."""
     raw = args.body
     if raw.startswith("@"):
         raw = Path(raw[1:]).read_text()
@@ -138,16 +145,21 @@ def _status_of(err: TitanError) -> str:
 
 
 async def cmd_dump(args: argparse.Namespace) -> None:
-    """Probe endpoints one by one. Stops at the first timeout, because the
-    API is then most likely wedged – continuing only makes it worse.
+    """Probe endpoints one by one.
+
+    Stops at the first timeout, because the API is then most likely wedged;
+    continuing only makes it worse.
 
     --resume DIR continues an earlier dump: endpoints with a final result
     (ok / empty / 404 / blocked) are skipped, timeouts are retried.
     """
     if args.resume:
         out = Path(args.resume)
-        summary: dict[str, str] = json.loads((out / "_summary.json").read_text()) \
-            if (out / "_summary.json").exists() else {}
+        summary: dict[str, str] = (
+            json.loads((out / "_summary.json").read_text())
+            if (out / "_summary.json").exists()
+            else {}
+        )
     else:
         out = Path(args.out) / time.strftime("%Y%m%d-%H%M%S")
         out.mkdir(parents=True, exist_ok=True)
@@ -181,44 +193,50 @@ async def cmd_dump(args: argparse.Namespace) -> None:
                 )
                 sys.exit(2)
 
-        structure_file = out / "menuitems_settings_structure.json"
-        structure = None
         if summary.get("menuitems/settings/structure") == "ok":
-            structure = json.loads(structure_file.read_text())
-        if structure and not (out / "menuitems_settings_current.json").exists():
-            ids: list[int] = []
-            _collect_node_ids(structure, ids)
-            ids = sorted(set(ids))
-            print(f"menuitems/settings/current für {len(ids)} Knoten …")
-            current: dict[str, Any] = {}
-            # in Blöcken, damit eine einzelne Antwort nicht riesig wird
-            for i in range(0, len(ids), 50):
-                chunk = ids[i : i + 50]
-                try:
-                    current[f"{chunk[0]}-{chunk[-1]}"] = await tv.menu_current(chunk)
-                except TitanConnectionError as err:
-                    print(f"ABBRUCH bei menuitems/settings/current: {err}", file=sys.stderr)
-                    sys.exit(2)
-                except TitanError as err:
-                    current[f"{chunk[0]}-{chunk[-1]}"] = {"error": str(err)}
-            (out / "menuitems_settings_current.json").write_text(
-                json.dumps(current, indent=2, ensure_ascii=False)
-            )
+            await _dump_menu_values(tv, out)
 
     print(f"Fertig: {out.resolve()}")
 
 
+async def _dump_menu_values(tv: TitanTV, out: Path) -> None:
+    """Read the current value of every menu node (in blocks of 50)."""
+    target = out / "menuitems_settings_current.json"
+    if target.exists():
+        return
+    structure = json.loads((out / "menuitems_settings_structure.json").read_text())
+    ids: list[int] = []
+    _collect_node_ids(structure, ids)
+    ids = sorted(set(ids))
+    print(f"menuitems/settings/current für {len(ids)} Knoten …")
+    current: dict[str, Any] = {}
+    for i in range(0, len(ids), 50):
+        chunk = ids[i : i + 50]
+        try:
+            current[f"{chunk[0]}-{chunk[-1]}"] = await tv.menu_current(chunk)
+        except TitanConnectionError as err:
+            print(f"ABBRUCH bei menuitems/settings/current: {err}", file=sys.stderr)
+            sys.exit(2)
+        except TitanError as err:
+            current[f"{chunk[0]}-{chunk[-1]}"] = {"error": str(err)}
+    target.write_text(json.dumps(current, indent=2, ensure_ascii=False))
+
+
 async def cmd_state(args: argparse.Namespace) -> None:
+    """Print Ambilight and volume."""
     async with _make_tv(args) as tv:
         st = await tv.ambilight_state()
         vol = await tv.volume()
-    print(f"Ambilight: {'an' if st.on else 'aus'}"
-          f"{' – ' + st.style.name if st.style else ''}"
-          f", Helligkeit {st.brightness}/10, Sättigung {st.saturation}")
+    print(
+        f"Ambilight: {'an' if st.on else 'aus'}"
+        f"{' - ' + st.style.name if st.style else ''}"
+        f", Helligkeit {st.brightness}/10, Sättigung {st.saturation}"
+    )
     print(f"Lautstärke: {vol.current}/{vol.max}{' (stumm)' if vol.muted else ''}")
 
 
 async def cmd_style(args: argparse.Namespace) -> None:
+    """Set an Ambilight style or switch Ambilight off."""
     async with _make_tv(args) as tv:
         if args.style == "off":
             await tv.ambilight_off()
@@ -227,20 +245,25 @@ async def cmd_style(args: argparse.Namespace) -> None:
 
 
 async def cmd_colour(args: argparse.Namespace) -> None:
-    # Eingabe wie in HA: Farbton 0–360°, Sättigung 0–100 %, Helligkeit 0–255
+    # Eingabe wie in HA: Farbton 0-360°, Sättigung 0-100 %, Helligkeit 0-255
+    """Set a fixed Ambilight colour."""
     async with _make_tv(args) as tv:
         await tv.set_ambilight_colour(
-            round(args.hue * 255 / 360), round(args.sat * 255 / 100), args.brightness,
+            round(args.hue * 255 / 360),
+            round(args.sat * 255 / 100),
+            args.brightness,
             await tv.ambilight_state(),
         )
 
 
 async def cmd_brightness(args: argparse.Namespace) -> None:
+    """Set the Ambilight brightness."""
     async with _make_tv(args) as tv:
         await tv.set_ambilight_brightness(args.value)
 
 
 async def cmd_volume(args: argparse.Namespace) -> None:
+    """Print or set the volume."""
     async with _make_tv(args) as tv:
         if args.value is None:
             v = await tv.volume()
@@ -250,21 +273,25 @@ async def cmd_volume(args: argparse.Namespace) -> None:
 
 
 async def cmd_key(args: argparse.Namespace) -> None:
+    """Send a remote key."""
     async with _make_tv(args) as tv:
         await tv.send_key(args.key)
 
 
 async def cmd_wake(args: argparse.Namespace) -> None:
-    from .wol import wake
+    """Send a Wake-on-LAN packet."""
     wake(args.mac, args.broadcast)
     print("Magic Packet gesendet (wirkt nur aus dem Netz des Fernsehers)")
 
 
 def main() -> None:
+    """Run the command line tool."""
     p = argparse.ArgumentParser(prog="titan")
     p.add_argument("--host")
     p.add_argument("--credentials", type=Path, default=CRED_FILE)
-    p.add_argument("--interval", type=float, default=2.0, help="Pause zwischen Anfragen (s)")
+    p.add_argument(
+        "--interval", type=float, default=2.0, help="Pause zwischen Anfragen (s)"
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info").set_defaults(func=cmd_info)
     sub.add_parser("pair").set_defaults(func=cmd_pair)
@@ -281,16 +308,20 @@ def main() -> None:
     d.add_argument("--only", nargs="+", metavar="PATH", help="nur diese Endpunkte")
     d.set_defaults(func=cmd_dump)
 
-    sub.add_parser("state", help="Ambilight + Lautstärke anzeigen").set_defaults(func=cmd_state)
+    sub.add_parser("state", help="Ambilight + Lautstärke anzeigen").set_defaults(
+        func=cmd_state
+    )
     st = sub.add_parser("style", help="Ambilight-Stil setzen")
-    st.add_argument("style", choices=["off", *(s.key for s in MenuLayout.default().styles)])
+    st.add_argument(
+        "style", choices=["off", *(s.key for s in MenuLayout.default().styles)]
+    )
     st.set_defaults(func=cmd_style)
-    co = sub.add_parser("colour", help="feste Farbe (Farbton 0–360, Sättigung 0–100)")
+    co = sub.add_parser("colour", help="feste Farbe (Farbton 0-360, Sättigung 0-100)")
     co.add_argument("hue", type=float)
     co.add_argument("sat", type=float)
     co.add_argument("brightness", type=int, nargs="?", default=255)
     co.set_defaults(func=cmd_colour)
-    br = sub.add_parser("brightness", help="Ambilight-Helligkeit 0–10")
+    br = sub.add_parser("brightness", help="Ambilight-Helligkeit 0-10")
     br.add_argument("value", type=int)
     br.set_defaults(func=cmd_brightness)
     vo = sub.add_parser("volume", help="Lautstärke lesen/setzen")

@@ -1,7 +1,5 @@
 """Ambilight as a light entity."""
 
-from __future__ import annotations
-
 from typing import Any
 
 from homeassistant.components.light import LightEntity
@@ -21,6 +19,7 @@ from .entity import LatestCommand, TitanEntity, tv_command
 from .titan.layout import MenuLayout
 from .titan.models import AmbilightState, AmbilightStyle
 
+
 def effect_name(layout: MenuLayout, style: AmbilightStyle) -> str:
     """Effect names shown in HA, grouped by what the style follows."""
     if layout.video and style.category == layout.video.id:
@@ -34,34 +33,48 @@ def effect_name(layout: MenuLayout, style: AmbilightStyle) -> str:
 # commands must reach the entity concurrently to be coalesced (LatestCommand).
 PARALLEL_UPDATES = 0
 
+
 async def async_setup_entry(
-    hass: HomeAssistant, entry: TitanConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
+    hass: HomeAssistant,
+    entry: TitanConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
+    """Set up the Ambilight light."""
     async_add_entities([AmbilightLight(entry.runtime_data)])
 
 
 def to_ha_brightness(value: int, tv_max: int = 10) -> int:
+    """Convert the TV's brightness steps to HA's 1..255."""
     return max(1, round(value * 255 / tv_max))
 
 
 def to_tv_brightness(value: int, tv_max: int = 10) -> int:
+    """Convert HA's 0..255 brightness to the TV's steps."""
     return max(0, min(tv_max, round(value * tv_max / 255)))
 
 
 class AmbilightLight(TitanEntity, LightEntity, RestoreEntity):
+    """Ambilight as a light: styles as effects, fixed colour, brightness."""
+
     _attr_translation_key = "ambilight"
     _attr_color_mode = ColorMode.HS
     _attr_supported_color_modes = {ColorMode.HS}
     _attr_supported_features = LightEntityFeature.EFFECT
 
     def __init__(self, coordinator: TitanCoordinator) -> None:
+        """Initialize the Ambilight light."""
         super().__init__(coordinator, "ambilight")
         self._commands = LatestCommand()
 
     async def async_added_to_hass(self) -> None:
+        """Restore the last fixed colour, which cannot be read from the TV."""
         await super().async_added_to_hass()
-        # The lounge colour cannot be read from the TV – restore the last one.
-        last = await self.async_get_last_state() if self.coordinator.lounge_hs is None else None
+        # The lounge colour cannot be read from the TV - restore the last one.
+        last = (
+            await self.async_get_last_state()
+            if self.coordinator.lounge_hs is None
+            else None
+        )
         if last and (hs := last.attributes.get(ATTR_HS_COLOR)):
             self.coordinator.lounge_hs = (float(hs[0]), float(hs[1]))
 
@@ -76,13 +89,17 @@ class AmbilightLight(TitanEntity, LightEntity, RestoreEntity):
 
     @property
     def effect_list(self) -> list[str]:
+        """Return the styles the TV offers."""
         return [effect_name(self._layout, s) for s in self._layout.styles]
 
     def _style_for_effect(self, effect: str) -> AmbilightStyle:
-        return next(s for s in self._layout.styles if effect_name(self._layout, s) == effect)
+        return next(
+            s for s in self._layout.styles if effect_name(self._layout, s) == effect
+        )
 
     @property
     def available(self) -> bool:
+        """Return True if the TV is on."""
         return super().available and self.tv_on
 
     @property
@@ -91,24 +108,36 @@ class AmbilightLight(TitanEntity, LightEntity, RestoreEntity):
 
     @property
     def is_on(self) -> bool | None:
+        """Return True if Ambilight is on."""
         return self._state.on if self._state else None
 
     @property
     def brightness(self) -> int | None:
+        """Return the brightness of the active style."""
         st = self._state
-        return to_ha_brightness(st.brightness, self._tv_max) if st and st.brightness is not None else None
+        return (
+            to_ha_brightness(st.brightness, self._tv_max)
+            if st and st.brightness is not None
+            else None
+        )
 
     @property
     def effect(self) -> str | None:
+        """Return the active style as effect."""
         st = self._state
-        return effect_name(self._layout, st.style) if st and st.on and st.style else None
+        return (
+            effect_name(self._layout, st.style) if st and st.on and st.style else None
+        )
 
     @property
     def hs_color(self) -> tuple[float, float] | None:
+        """Return the remembered fixed colour."""
         return self.coordinator.lounge_hs or (0.0, 0.0)
 
     @tv_command
     async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn Ambilight on or change effect, colour or brightness."""
+
         def merge(pending: dict[str, Any] | None) -> dict[str, Any]:
             job = dict(pending) if isinstance(pending, dict) else {}
             # colour and effect exclude each other: the newer one wins
@@ -123,6 +152,7 @@ class AmbilightLight(TitanEntity, LightEntity, RestoreEntity):
 
     @tv_command
     async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn Ambilight off."""
         await self._commands.submit(lambda _pending: "off", self._apply)
 
     async def _apply(self, job: dict[str, Any] | str) -> None:
@@ -168,4 +198,3 @@ class AmbilightLight(TitanEntity, LightEntity, RestoreEntity):
             await self.coordinator.send_lounge_colour(self._state)
         else:
             await self.coordinator.tv.set_ambilight_style(key, self._state)
-

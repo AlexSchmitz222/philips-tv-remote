@@ -1,9 +1,10 @@
-"""Decode the encrypted fields of GET /system (needs `cryptography`)."""
-
-from __future__ import annotations
+"""Decode the encrypted fields of GET /system."""
 
 import base64
 from typing import Any
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.padding import PKCS7
 
 from .pairing import AUTH_SHARED_KEY
 
@@ -13,13 +14,10 @@ def decrypt_field(value: str) -> str | None:
     if not value:
         return None
     try:
-        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-        from cryptography.hazmat.primitives.padding import PKCS7
-    except ImportError:
-        return None
-    try:
         raw = base64.b64decode(value)
-        dec = Cipher(algorithms.AES(AUTH_SHARED_KEY[:16]), modes.CBC(raw[:16])).decryptor()
+        dec = Cipher(
+            algorithms.AES(AUTH_SHARED_KEY[:16]), modes.CBC(raw[:16])
+        ).decryptor()
         unpad = PKCS7(128).unpadder()
         out = unpad.update(dec.update(raw[16:]) + dec.finalize()) + unpad.finalize()
         return out.decode()

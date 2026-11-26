@@ -21,8 +21,10 @@ jobs:
           pytest -q tests tests_ha
           --cov=custom_components/philips_titan --cov=src/philips_titan
           --cov-report=term-missing --cov-fail-under=95
-      - name: Lint
-        run: ruff check --select F,E9,B,UP,SIM --target-version py313 --exclude custom_components/philips_titan/titan src custom_components tests tests_ha scripts
+      - name: Lint and format (Home Assistant core rules, see ruff.toml)
+        run: |
+          ruff check
+          ruff format --check
       - name: Strict typing
         run: mypy custom_components/philips_titan src/philips_titan
 

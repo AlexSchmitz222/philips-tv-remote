@@ -1,15 +1,10 @@
 """Config flow: host -> PIN pairing (PIN is shown on the TV)."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-try:  # HA 2026+ validates forms with probatio
-    import probatio as vol
-except ImportError:  # pragma: no cover - older Home Assistant
-    import voluptuous as vol  # type: ignore[no-redef]
+import probatio
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -44,6 +39,7 @@ from .const import (
 )
 from .titan import PairingSession, TitanTV, pair_grant, pair_request
 from .titan.client import TitanConnectionError, TitanError
+from .titan.mqtt import MqttPairing, TitanMqttError
 
 
 def arp_lookup(host: str) -> str | None:
@@ -70,14 +66,18 @@ def is_titan_pairable(system: dict[str, Any]) -> bool:
 
 
 class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Config flow for Philips TV (Titan OS)."""
+
     VERSION = 1
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Return the options flow."""
         return TitanOptionsFlow()
 
     def __init__(self) -> None:
+        """Initialize the config flow."""
         self._host: str | None = None
         self._mac: str | None = None
         self._name: str = "Philips TV"
@@ -119,7 +119,10 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
 
     # -------------------------------------------------------------- user
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the host and start pairing."""
         errors: dict[str, str] = {}
         if user_input is not None:
             if mac := user_input.get(CONF_MAC):
@@ -136,7 +139,12 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema({vol.Required(CONF_HOST): str, vol.Optional(CONF_MAC): str}),
+                probatio.Schema(
+                    {
+                        probatio.Required(CONF_HOST): str,
+                        probatio.Optional(CONF_MAC): str,
+                    }
+                ),
                 user_input,
             ),
             errors=errors,
@@ -147,8 +155,11 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_zeroconf(
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
-        """_philipstv_s_rpc._tcp: also announced by Android Philips TVs, which
-        is why the TV is checked before anything is offered."""
+        """Handle a TV found via zeroconf (_philipstv_s_rpc._tcp).
+
+        Android Philips TVs announce the same service, so the TV is checked
+        before anything is offered.
+        """
         if await self._probe(discovery_info.host) is not None:
             return self.async_abort(reason="not_supported")
         await self.async_set_unique_id(self._mac or self._host)
@@ -159,6 +170,7 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_zeroconf_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Confirm the discovered TV and start pairing."""
         errors: dict[str, str] = {}
         if user_input is not None:
             if (error := await self._start_pairing()) is None:
@@ -172,7 +184,10 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
 
     # ---------------------------------------------------------------- pin
 
-    async def async_step_pin(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_pin(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Finish pairing with the PIN shown on the TV."""
         errors: dict[str, str] = {}
         if user_input is not None:
             assert self._tv and self._session
@@ -181,7 +196,7 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
             except TitanConnectionError:
                 errors["base"] = "cannot_connect"
             except TitanError as err:
-                LOGGER.info("pair/grant failed: %s – requesting a new PIN", err)
+                LOGGER.info("pair/grant failed: %s - requesting a new PIN", err)
                 # the old PIN is void now
                 errors["base"] = await self._start_pairing() or "invalid_pin"
             else:
@@ -189,7 +204,7 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="pin",
-            data_schema=vol.Schema({vol.Required(CONF_PIN): str}),
+            data_schema=probatio.Schema({probatio.Required(CONF_PIN): str}),
             errors=errors,
             description_placeholders={"name": self._name},
         )
@@ -215,7 +230,9 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._mac:
             data[CONF_MAC] = self._mac
         if self.source == SOURCE_REAUTH:
-            return self.async_update_reload_and_abort(self._get_reauth_entry(), data_updates=data)
+            return self.async_update_reload_and_abort(
+                self._get_reauth_entry(), data_updates=data
+            )
         if self.source == SOURCE_RECONFIGURE:
             return self.async_update_reload_and_abort(
                 self._get_reconfigure_entry(), data_updates=data
@@ -224,7 +241,10 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
 
     # ------------------------------------------------------------- reauth
 
-    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Start pairing again after the TV rejected the credentials."""
         self._host = entry_data[CONF_HOST]
         self._mac = entry_data.get(CONF_MAC)
         self._name = self._get_reauth_entry().title
@@ -233,6 +253,7 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Confirm re-pairing; the TV will show a new PIN."""
         errors: dict[str, str] = {}
         if user_input is not None:
             assert self._host
@@ -251,13 +272,18 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Change the host (new IP) – pairs again, the TV must be on."""
+        """Change the host (new IP) - pairs again, the TV must be on."""
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
             self._mac = entry.data.get(CONF_MAC)
             error = await self._probe(user_input[CONF_HOST].strip())
-            if error is None and self._host and self._mac and entry.unique_id == self._mac:
+            if (
+                error is None
+                and self._host
+                and self._mac
+                and entry.unique_id == self._mac
+            ):
                 # a different TV behind the new address must not take over this entry
                 found = await self.hass.async_add_executor_job(arp_lookup, self._host)
                 if found and format_mac(found) != self._mac:
@@ -270,7 +296,8 @@ class TitanConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema({vol.Required(CONF_HOST): str}), user_input or dict(entry.data)
+                probatio.Schema({probatio.Required(CONF_HOST): str}),
+                user_input or dict(entry.data),
             ),
             errors=errors,
         )
@@ -280,10 +307,14 @@ class TitanOptionsFlow(OptionsFlow):
     """Polling interval and the opt-in MQTT push (second pairing with PIN)."""
 
     def __init__(self) -> None:
+        """Initialize the options flow."""
         self._options: dict[str, Any] = {}
         self._pairing: Any = None  # titan.mqtt.MqttPairing while waiting for the PIN
 
-    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the polling interval and the MQTT opt-in."""
         opts = self.config_entry.options
         if user_input is not None:
             self._options = {**opts, **user_input}
@@ -298,15 +329,16 @@ class TitanOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(
+                    probatio.Required(
                         CONF_SCAN_INTERVAL,
                         default=opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
-                    ): vol.All(
-                        vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL)
+                    ): probatio.All(
+                        probatio.Coerce(int),
+                        probatio.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
                     ),
-                    vol.Required(
+                    probatio.Required(
                         CONF_MQTT_PUSH, default=bool(opts.get(CONF_MQTT_USERNAME))
                     ): bool,
                 }
@@ -314,8 +346,6 @@ class TitanOptionsFlow(OptionsFlow):
         )
 
     async def _start_mqtt_pairing(self) -> None:
-        from .titan.mqtt import MqttPairing
-
         await self._close_pairing()
         # paho sets up sockets/TLS on construction -> executor
         pairing = await self.hass.async_add_executor_job(
@@ -332,8 +362,7 @@ class TitanOptionsFlow(OptionsFlow):
     async def async_step_mqtt_pair(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        from .titan.mqtt import TitanMqttError
-
+        """Pair with the TV's MQTT service using the PIN it shows."""
         errors: dict[str, str] = {}
         if user_input is None:
             try:
@@ -347,7 +376,7 @@ class TitanOptionsFlow(OptionsFlow):
                     self._pairing.finish, user_input[CONF_PIN]
                 )
             except TitanMqttError as err:
-                LOGGER.info("MQTT pairing failed: %s – requesting a new PIN", err)
+                LOGGER.info("MQTT pairing failed: %s - requesting a new PIN", err)
                 errors["base"] = "invalid_pin"
                 try:
                     await self._start_mqtt_pairing()
@@ -361,6 +390,6 @@ class TitanOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="mqtt_pair",
-            data_schema=vol.Schema({vol.Required(CONF_PIN): str}),
+            data_schema=probatio.Schema({probatio.Required(CONF_PIN): str}),
             errors=errors,
         )

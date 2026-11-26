@@ -11,14 +11,12 @@ The shared HMAC key is the one used by all JointSpace clients (haphilipsjs,
 pylips, the official app).
 """
 
-from __future__ import annotations
-
 import base64
+from dataclasses import dataclass
 import hashlib
 import hmac
 import secrets
 import string
-from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -32,16 +30,20 @@ AUTH_SHARED_KEY = base64.b64decode(
 
 def _signature(timestamp: str, pin: str) -> str:
     # base64 of the *raw* HMAC-SHA1 digest (same as haphilipsjs 3.3.0)
-    digest = hmac.new(AUTH_SHARED_KEY, (timestamp + pin).encode(), hashlib.sha1).digest()
+    digest = hmac.new(
+        AUTH_SHARED_KEY, (timestamp + pin).encode(), hashlib.sha1
+    ).digest()
     return base64.b64encode(digest).decode()
 
 
 def new_device_id() -> str:
+    """Return a random device id for pairing."""
     alphabet = string.ascii_letters + string.digits
     return "".join(secrets.choice(alphabet) for _ in range(16))
 
 
 def device_spec(device_id: str, app_name: str = "philips-titan") -> dict[str, Any]:
+    """Return the device description sent when pairing."""
     return {
         "device_name": app_name,
         "device_os": "Linux",
@@ -54,6 +56,8 @@ def device_spec(device_id: str, app_name: str = "philips-titan") -> dict[str, An
 
 @dataclass
 class PairingSession:
+    """Pending JointSpace pairing: device spec and auth key."""
+
     device: dict[str, Any]
     auth_key: str
     timestamp: Any
@@ -61,14 +65,17 @@ class PairingSession:
 
     @property
     def username(self) -> str:
+        """Return the digest user name (device id)."""
         return str(self.device["id"])
 
     @property
     def password(self) -> str:
+        """Return the digest password (auth key)."""
         return self.auth_key
 
 
 async def pair_request(tv: TitanTV, device_id: str | None = None) -> PairingSession:
+    """Ask the TV to show a PIN and return the pending session."""
     device = device_spec(device_id or new_device_id())
     access: dict[str, Any] = {"scope": ["read", "write", "control"]}
     system = await tv.system()
@@ -88,6 +95,7 @@ async def pair_request(tv: TitanTV, device_id: str | None = None) -> PairingSess
 
 
 async def pair_grant(tv: TitanTV, session: PairingSession, pin: str) -> Any:
+    """Finish pairing with the PIN; the credentials become valid."""
     pin = pin.strip()
     body = {
         "auth": {

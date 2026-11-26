@@ -2,20 +2,18 @@
 
 Design constraints learned from the device (PQS8651/12):
 * HTTPS on port 1926 with a self-signed TPV certificate.
-* HTTP Digest auth. The body must be sent with the *first* request – an empty
+* HTTP Digest auth. The body must be sent with the *first* request - an empty
   probe POST is answered with 503 instead of 401. httpx does this correctly.
 * Requests are serialised through a lock with a minimum interval. A stress
   test ran 4 requests/s for 90 s without any slowdown (2026-11-24); the
   known API hang came from GET ambilight/lounge, which is blocked below.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import ssl
 import time
-from typing import Any
+from typing import Any, Self
 
 import httpx
 
@@ -25,7 +23,9 @@ from .models import AmbilightState, Volume
 
 DEFAULT_PORT = 1926
 API_VERSION = 6
-DEFAULT_MIN_INTERVAL = 0.5  # between any two requests; reads stress-tested fine at 0.25 s
+DEFAULT_MIN_INTERVAL = (
+    0.5  # between any two requests; reads stress-tested fine at 0.25 s
+)
 # Writes need far more room: the TV re-applies Ambilight/menu state and
 # crashed when settings were changed in quick succession (2026-11-24, HA
 # with 0.5 s for everything). The original notes said 1.5-2 s.
@@ -33,7 +33,7 @@ DEFAULT_MIN_INTERVAL = 0.5  # between any two requests; reads stress-tested fine
 # category switches + lounge colour at 1.0 s: one write took 1.2 s (others
 # ~0.02 s) -> 1.5 s keeps a margin.
 WRITE_INTERVAL = 1.5  # between two setting writes (menu update, ambilight, volume)
-KEY_INTERVAL = 1.0    # between two remote keys (untested below; conservative)
+KEY_INTERVAL = 1.0  # between two remote keys (untested below; conservative)
 # POSTs that only read
 READ_POSTS = frozenset({"menuitems/settings/current", "pair/request", "pair/grant"})
 DEFAULT_TIMEOUT = 10.0
@@ -63,7 +63,7 @@ class TitanAuthError(TitanError):
 
 
 class TitanUnreachableError(TitanConnectionError):
-    """No TCP connection possible – normally the TV is in standby."""
+    """No TCP connection possible - normally the TV is in standby."""
 
 
 class TitanCooldownError(TitanConnectionError):
@@ -85,6 +85,8 @@ def _ssl_context() -> ssl.SSLContext:
 
 
 class TitanTV:
+    """Async client for the JointSpace v6 API of a Titan OS TV."""
+
     def __init__(
         self,
         host: str,
@@ -98,6 +100,7 @@ class TitanTV:
         timeout: float = DEFAULT_TIMEOUT,
         client: httpx.AsyncClient | None = None,
     ) -> None:
+        """Initialize the client (no request is sent yet)."""
         self.host = host
         self.base_url = f"https://{host}:{port}/{API_VERSION}/"
         self.min_interval = min_interval
@@ -108,7 +111,8 @@ class TitanTV:
         self._auth = httpx.DigestAuth(username, password or "") if username else None
         self._own_client = client is None
         self._client = client or httpx.AsyncClient(
-            verify=_ssl_context(), timeout=httpx.Timeout(timeout, connect=CONNECT_TIMEOUT)
+            verify=_ssl_context(),
+            timeout=httpx.Timeout(timeout, connect=CONNECT_TIMEOUT),
         )
         self._lock = asyncio.Lock()
         self._last_request = 0.0
@@ -116,16 +120,25 @@ class TitanTV:
         self._cooldown_until = 0.0
 
     async def close(self) -> None:
+        """Close the HTTP client if it was created here."""
         if self._own_client:
             await self._client.aclose()
 
-    async def __aenter__(self) -> TitanTV:
+    async def __aenter__(self) -> Self:
+        """Return the client for use in an async with block."""
         return self
 
     async def __aexit__(self, *exc: object) -> None:
+        """Close the client."""
         await self.close()
 
+    @property
+    def cooldown_remaining(self) -> float:
+        """Seconds until requests are allowed again after an API hang (0 if none)."""
+        return max(0.0, self._cooldown_until - time.monotonic())
+
     def set_credentials(self, username: str, password: str) -> None:
+        """Use these digest credentials from now on."""
         self._auth = httpx.DigestAuth(username, password)
 
     # ------------------------------------------------------------------ core
@@ -145,42 +158,26 @@ class TitanTV:
         reason = UNSAFE_REQUESTS.get((method.upper(), path))
         if reason and not allow_unsafe:
             raise TitanUnsafeRequestError(f"{method} {path} gesperrt: {reason}")
-        url = self.base_url + path
-        content = None
-        headers = {}
-        if body is not None:
-            content = json.dumps(body, separators=(",", ":")).encode()
-            headers["Content-Type"] = "application/json"
+        content, headers = _encode_body(body)
         use_auth = auth_override or (self._auth if auth else None)
+        kind = _request_kind(method, path)
 
         async with self._lock:
-            remaining = self._cooldown_until - time.monotonic()
-            if remaining > 0:
-                raise TitanCooldownError(
-                    f"{method} {path}: TV hat zuletzt nicht geantwortet, "
-                    f"Pause noch {remaining:.0f} s"
-                )
-            kind = _request_kind(method, path)
-            gap = {"write": self.write_interval, "key": self.key_interval}.get(kind, 0.0)
-            wait = max(
-                self._last_request + self.min_interval,
-                self._last_write + gap if gap else 0.0,
-            ) - time.monotonic()
-            if wait > 0:
-                await asyncio.sleep(wait)
+            await self._wait_for_slot(method, path, kind)
             try:
                 resp = await self._client.request(
-                    method, url, content=content, headers=headers, auth=use_auth
+                    method,
+                    self.base_url + path,
+                    content=content,
+                    headers=headers,
+                    auth=use_auth,
                 )
             except (httpx.ConnectError, httpx.ConnectTimeout) as err:
                 # TV off / standby: not a wedged API, so no cooldown.
                 raise TitanUnreachableError(f"{method} {path}: {err!r}") from err
             except (httpx.TimeoutException, httpx.TransportError) as err:
                 # Connected but no (valid) answer: API most likely wedged.
-                self._cooldown = min(
-                    max(self._cooldown * 2, COOLDOWN_START), COOLDOWN_MAX
-                )
-                self._cooldown_until = time.monotonic() + self._cooldown
+                self._start_cooldown()
                 raise TitanConnectionError(f"{method} {path}: {err!r}") from err
             finally:
                 self._last_request = time.monotonic()
@@ -188,40 +185,63 @@ class TitanTV:
                     self._last_write = self._last_request
             self._cooldown = 0.0
 
-        if resp.status_code == 401:
-            raise TitanAuthError(f"{method} {path}: 401 Unauthorized")
-        if resp.status_code >= 400:
-            raise TitanError(f"{method} {path}: HTTP {resp.status_code} {resp.text[:200]}")
-        if not resp.content.strip():
-            return None
-        try:
-            return resp.json()
-        except ValueError:
-            return resp.text
+        return _decode_response(resp, method, path)
+
+    async def _wait_for_slot(self, method: str, path: str, kind: str) -> None:
+        """Refuse during a cooldown, otherwise wait for the request spacing."""
+        remaining = self._cooldown_until - time.monotonic()
+        if remaining > 0:
+            raise TitanCooldownError(
+                f"{method} {path}: TV hat zuletzt nicht geantwortet, "
+                f"Pause noch {remaining:.0f} s"
+            )
+        gap = {"write": self.write_interval, "key": self.key_interval}.get(kind, 0.0)
+        next_slot = self._last_request + self.min_interval
+        if gap:
+            next_slot = max(next_slot, self._last_write + gap)
+        if (wait := next_slot - time.monotonic()) > 0:
+            await asyncio.sleep(wait)
+
+    def _start_cooldown(self) -> None:
+        """Start (or double) the pause after the API stopped answering."""
+        self._cooldown = min(max(self._cooldown * 2, COOLDOWN_START), COOLDOWN_MAX)
+        self._cooldown_until = time.monotonic() + self._cooldown
 
     async def get(self, path: str, *, auth: bool = True) -> Any:
+        """Send a GET request."""
         return await self.request("GET", path, auth=auth)
 
     async def post(self, path: str, body: Any, *, auth: bool = True) -> Any:
+        """Send a POST request."""
         return await self.request("POST", path, body, auth=auth)
 
     # ------------------------------------------------------------- helpers
 
     async def system(self) -> dict[str, Any]:
+        """Return GET /system (no authentication needed)."""
         return _as_dict(await self.get("system", auth=False))
 
     async def menu_structure(self) -> dict[str, Any]:
+        """Read the settings menu structure."""
         return _as_dict(await self.get("menuitems/settings/structure"))
 
     async def menu_current(self, node_ids: list[int]) -> dict[str, Any]:
-        return _as_dict(await self.post(
-            "menuitems/settings/current",
-            {"version": 1, "nodes": [{"nodeid": n} for n in node_ids]},
-        ))
+        """Read the current values of menu nodes."""
+        return _as_dict(
+            await self.post(
+                "menuitems/settings/current",
+                {"version": 1, "nodes": [{"nodeid": n} for n in node_ids]},
+            )
+        )
 
-    async def menu_update(self, node_id: int, string_id: str, data: dict[str, Any]) -> Any:
-        """Write a menu node. Sent with ``version: 1`` and the full value fields
-        (known to work); the TV also accepts the bare form (2026-11-26)."""
+    async def menu_update(
+        self, node_id: int, string_id: str, data: dict[str, Any]
+    ) -> Any:
+        """Write a menu node.
+
+        Sent with ``version: 1`` and the full value fields (known to work); the
+        TV also accepts the bare form (2026-11-26).
+        """
         return await self.post(
             "menuitems/settings/update",
             {
@@ -245,8 +265,10 @@ class TitanTV:
     # (docs/api.md). Writes to the same node are not repeated needlessly.
 
     async def load_menu_layout(self) -> MenuLayout:
-        """Detect node ids / items from the menu structure (one GET).
-        Keeps the default layout if the structure can't be read."""
+        """Detect node ids and items from the menu structure (one GET).
+
+        Keeps the default layout if the structure can't be read.
+        """
         self.layout = MenuLayout.from_structure(await self.menu_structure())
         return self.layout
 
@@ -260,47 +282,69 @@ class TitanTV:
         if active is not None and active in [n.id for n in lay.categories]:
             item = (values.get(active) or {}).get("selected_item")
             style = lay.style_for(active, item)
-            if style is None and len([s for s in lay.styles if s.category == active]) == 1:
+            if (
+                style is None
+                and len([s for s in lay.styles if s.category == active]) == 1
+            ):
                 style = next(s for s in lay.styles if s.category == active)
         return m.AmbilightState(
             on=active is not None and active != lay.off,
             style=style,
-            brightness=(values.get(lay.brightness.id) or {}).get("value") if lay.brightness else None,
-            saturation=(values.get(lay.saturation.id) or {}).get("value") if lay.saturation else None,
+            brightness=(values.get(lay.brightness.id) or {}).get("value")
+            if lay.brightness
+            else None,
+            saturation=(values.get(lay.saturation.id) or {}).get("value")
+            if lay.saturation
+            else None,
         )
 
     async def ambilight_off(self) -> None:
+        """Switch Ambilight off (style node -> off)."""
         lay = self.layout
         await self.menu_update(lay.style.id, lay.style.sid, {"activenode_id": lay.off})
 
     async def set_ambilight_style(
         self, key: str, current: AmbilightState | None = None
     ) -> None:
-        """Activate a style. ``current`` (from ambilight_state) avoids
-        redundant writes – the TV ignores re-selecting the active item anyway."""
+        """Activate a style.
+
+        ``current`` (from ambilight_state) avoids redundant writes; the TV
+        ignores re-selecting the active item anyway.
+        """
         lay = self.layout
         style = lay.style_by_key(key)
-        cur_cat = current.style.category if current and current.on and current.style else None
+        cur_cat = (
+            current.style.category if current and current.on and current.style else None
+        )
         cur_item = current.style.item if current and current.style else None
         if cur_cat != style.category:
-            await self.menu_update(lay.style.id, lay.style.sid, {"activenode_id": style.category})
+            await self.menu_update(
+                lay.style.id, lay.style.sid, {"activenode_id": style.category}
+            )
         # a list with a single entry (fixed colour) always has it selected
         single = len([s for s in lay.styles if s.category == style.category]) == 1
         if not single and cur_item != style.item:
-            await self.menu_update(style.category, style.category_sid, {"selected_item": style.item})
+            await self.menu_update(
+                style.category, style.category_sid, {"selected_item": style.item}
+            )
 
     async def set_ambilight_brightness(self, value: int) -> None:
-        """Menu brightness (0..10 on the 65PQS8651) – works for all styles."""
+        """Menu brightness (0..10 on the 65PQS8651) - works for all styles."""
         b = self.layout.brightness
         if b is None:
             raise TitanError("this TV has no Ambilight brightness node")
-        await self.menu_update(b.id, b.sid, {"value": max(b.min, min(b.max, int(value)))})
+        await self.menu_update(
+            b.id, b.sid, {"value": max(b.min, min(b.max, int(value)))}
+        )
 
     async def set_ambilight_saturation(self, value: int) -> None:
+        """Set the saturation of the active style."""
         sat = self.layout.saturation
         if sat is None:
             raise TitanError("this TV has no Ambilight saturation node")
-        await self.menu_update(sat.id, sat.sid, {"value": max(sat.min, min(sat.max, int(value)))})
+        await self.menu_update(
+            sat.id, sat.sid, {"value": max(sat.min, min(sat.max, int(value)))}
+        )
 
     async def set_ambilight_colour(
         self,
@@ -309,7 +353,7 @@ class TitanTV:
         brightness: int = 255,
         current: AmbilightState | None = None,
     ) -> None:
-        """Fixed colour, HSB each 0..255 (hue 0 = red, 85 = green, 170 = blue).
+        """Set a fixed colour, HSB each 0..255 (hue 0 = red, 85 = green, 170 = blue).
 
         Switches to the fixed-colour style first unless ``current`` says it
         is already active. Note: after standby the TV shows its menu colour
@@ -320,13 +364,18 @@ class TitanTV:
             raise TitanError("this TV has no fixed-colour Ambilight style")
         if not (current and current.on and current.style == fixed):
             await self.set_ambilight_style(fixed.key, current)
+
         def clamp(v: float) -> int:
             return max(0, min(255, int(v)))
 
         await self.post(
             "ambilight/lounge",
             {
-                "color": {"hue": clamp(hue), "saturation": clamp(saturation), "brightness": clamp(brightness)},
+                "color": {
+                    "hue": clamp(hue),
+                    "saturation": clamp(saturation),
+                    "brightness": clamp(brightness),
+                },
                 "colordelta": {"hue": 0, "saturation": 0, "brightness": 0},
                 "speed": 0,
                 "mode": "Default",
@@ -334,15 +383,25 @@ class TitanTV:
         )
 
     async def volume(self) -> Volume:
+        """Return the volume."""
         d = await self.get("audio/volume")
-        return m.Volume(current=d["current"], muted=d["muted"], min=d.get("min", 0), max=d.get("max", 60))
+        return m.Volume(
+            current=d["current"],
+            muted=d["muted"],
+            min=d.get("min", 0),
+            max=d.get("max", 60),
+        )
 
     async def set_volume(self, current: int, muted: bool = False) -> None:
+        """Set the volume (the muted flag is ignored by the TV)."""
         await self.post("audio/volume", {"muted": muted, "current": int(current)})
 
     async def set_muted(self, muted: bool, current: Volume | None = None) -> None:
-        """Mute/unmute. ``audio/volume`` ignores the ``muted`` flag on Titan OS,
-        so this toggles with the Mute key – only if the state differs."""
+        """Mute or unmute.
+
+        ``audio/volume`` ignores the ``muted`` flag on Titan OS, so this toggles
+        with the Mute key, and only if the state differs.
+        """
         if current is None:
             current = await self.volume()
         if current.muted != muted:
@@ -357,7 +416,7 @@ class TitanTV:
         previous result; ``{}`` returns the full state immediately). Returns
         None if nothing changed within ``timeout``.
 
-        WARNING – not for continuous use on Titan OS: a long-poll that the
+        WARNING - not for continuous use on Titan OS: a long-poll that the
         client abandons (timeout) apparently stays open on the TV. They pile
         up until the TV only answers 503 (2026-11-24); a power cycle clears
         it. Notifications also arrived only sporadically. The HA integration
@@ -395,6 +454,7 @@ class TitanTV:
         return data if isinstance(data, dict) else {}
 
     async def network_devices(self) -> list[dict[str, Any]]:
+        """Return the network interfaces with MAC and Wake-on-LAN state."""
         data = await self.get("network/devices")
         return data if isinstance(data, list) else []
 
@@ -405,14 +465,20 @@ class TitanTV:
         for dev in devices:
             if dev.get("mac") and str(dev.get("wake-on-lan", "")).lower() == "enabled":
                 return str(dev["mac"])
-        return next((str(d["mac"]) for d in devices if d.get("mac") and d.get("ip")), None)
+        return next(
+            (str(d["mac"]) for d in devices if d.get("mac") and d.get("ip")), None
+        )
 
     async def send_key(self, key: str) -> None:
+        """Send a remote control key."""
         await self.post("input/key", {"key": key})
 
     async def send_channel_number(self, number: str | int) -> None:
-        """Type a channel number with the digit keys (TV switches after its
-        own entry timeout). Keys are throttled by KEY_INTERVAL."""
+        """Type a channel number with the digit keys.
+
+        The TV switches after its own entry timeout. Keys are throttled by
+        KEY_INTERVAL.
+        """
         digits = str(number).strip()
         if not digits.isdigit() or len(digits) > 4:
             raise ValueError(f"invalid channel number: {number!r}")
@@ -420,7 +486,30 @@ class TitanTV:
             await self.send_key(f"Digit{d}")
 
     async def standby(self) -> None:
+        """Put the TV into standby."""
         await self.send_key("Standby")
+
+
+def _encode_body(body: Any) -> tuple[bytes | None, dict[str, str]]:
+    """JSON-encode a request body (compact, as the TV expects)."""
+    if body is None:
+        return None, {}
+    content = json.dumps(body, separators=(",", ":")).encode()
+    return content, {"Content-Type": "application/json"}
+
+
+def _decode_response(resp: httpx.Response, method: str, path: str) -> Any:
+    """Map HTTP errors to exceptions; return JSON, text or None."""
+    if resp.status_code == 401:
+        raise TitanAuthError(f"{method} {path}: 401 Unauthorized")
+    if resp.status_code >= 400:
+        raise TitanError(f"{method} {path}: HTTP {resp.status_code} {resp.text[:200]}")
+    if not resp.content.strip():
+        return None
+    try:
+        return resp.json()
+    except ValueError:
+        return resp.text
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -428,7 +517,7 @@ def _as_dict(value: Any) -> dict[str, Any]:
 
 
 def _request_kind(method: str, path: str) -> str:
-    """read / key / write – writes are spaced much further apart."""
+    """Read / key / write - writes are spaced much further apart."""
     if method.upper() != "POST" or path in READ_POSTS:
         return "read"
     if path == "input/key":

@@ -14,8 +14,6 @@ All methods here are blocking (paho runs its own network thread); call them
 from an executor in asyncio code.
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable
 import hashlib
 import hmac
@@ -62,6 +60,7 @@ class MqttPairing:
     """Two-step PIN pairing on one connection: start() -> PIN on TV -> finish(pin)."""
 
     def __init__(self, host: str, timeout: float = 10) -> None:
+        """Prepare a pairing session (not connected yet)."""
         self.host = host
         self.timeout = timeout
         self._client = _client()
@@ -95,29 +94,41 @@ class MqttPairing:
         try:
             self._client.connect(self.host, PORT, keepalive=30)
         except OSError as err:
-            raise TitanMqttError(f"cannot connect to {self.host}:{PORT}: {err}") from err
+            raise TitanMqttError(
+                f"cannot connect to {self.host}:{PORT}: {err}"
+            ) from err
         self._client.loop_start()
         if not connected.wait(self.timeout):
             self.close()
             raise TitanMqttError("MQTT connect timed out")
-        self._challenge = self._request("pairing/start", {"type": "mobile"})["challenge"]
+        self._challenge = self._request("pairing/start", {"type": "mobile"})[
+            "challenge"
+        ]
 
     def finish(self, pin: str) -> tuple[str, str]:
         """Send the PIN answer; returns (username, password)."""
         if not self._challenge:
             raise TitanMqttError("pairing not started")
-        result = hmac.new(pin.strip().encode(), self._challenge.encode(), hashlib.sha256).hexdigest()
-        data = self._request("pairing/finish", {"username": str(uuid.uuid4()), "challenge_result": result})
+        result = hmac.new(
+            pin.strip().encode(), self._challenge.encode(), hashlib.sha256
+        ).hexdigest()
+        data = self._request(
+            "pairing/finish",
+            {"username": str(uuid.uuid4()), "challenge_result": result},
+        )
         return data["username"], data["password"]
 
     def close(self) -> None:
+        """Close the connection."""
         self._client.loop_stop()
         self._client.disconnect()
 
 
 class MqttListener:
-    """Keeps a connection and reports push messages; reconnects on its own
-    (also while the TV is in standby and unreachable)."""
+    """Keep a connection and report push messages.
+
+    Reconnects on its own, also while the TV is in standby and unreachable.
+    """
 
     def __init__(
         self,
@@ -127,13 +138,16 @@ class MqttListener:
         on_message: Callable[[str, dict[str, Any]], None],
         on_connection: Callable[[bool], None] | None = None,
     ) -> None:
+        """Prepare the listener (not connected yet)."""
         self.host = host
         self._on_message = on_message
         self._on_connection = on_connection or (lambda connected: None)
         self._client = _client(username, password)
         self._client.reconnect_delay_set(min_delay=5, max_delay=60)
         self._client.on_connect = self._handle_connect
-        self._client.on_disconnect = lambda c, u, f, rc, p=None: self._on_connection(False)
+        self._client.on_disconnect = lambda c, u, f, rc, p=None: self._on_connection(
+            False
+        )
         self._client.on_message = self._handle_message
 
     def _handle_connect(
@@ -155,9 +169,11 @@ class MqttListener:
 
     def start(self) -> None:
         # connect_async + loop_start: retries until the TV is reachable
+        """Connect in the background; paho retries until the TV is reachable."""
         self._client.connect_async(self.host, PORT, keepalive=30)
         self._client.loop_start()
 
     def stop(self) -> None:
+        """Disconnect and stop the network thread."""
         self._client.disconnect()
         self._client.loop_stop()

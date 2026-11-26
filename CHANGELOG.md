@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Requires Home Assistant 2026.10** (tested version; Python 3.14). The code now follows the
+  Home Assistant core lint and format rules (`ruff.toml`, taken from HA core): `probatio`
+  instead of `voluptuous`, no `from __future__ import annotations`, docstrings everywhere.
+  Users of older HA versions stay on 0.2.0.
 - Library cleanup: removed the hard-coded menu constants (superseded by the detected `MenuLayout`)
   and the Ambilight colour readout (`ambilight/processed` only returns zeros on Titan OS).
 - Docs: menu writes also work without `"version": 1` (re-tested); API notes reorganised.

@@ -18,7 +18,7 @@ class RC:
 class FakeClient:
     """Minimal paho.Client stand-in; answers pairing requests like the TV."""
 
-    instances: list["FakeClient"] = []
+    instances: list[FakeClient] = []
     connect_error: Exception | None = None
     connect_rc_failure = False
     answers: dict[str, dict] = {}
@@ -29,19 +29,31 @@ class FakeClient:
         self.creds = None
         FakeClient.instances.append(self)
 
-    def tls_set_context(self, ctx): self.ctx = ctx
-    def username_pw_set(self, u, p): self.creds = (u, p)
-    def reconnect_delay_set(self, **kw): self.delays = kw
+    def tls_set_context(self, ctx):
+        self.ctx = ctx
+
+    def username_pw_set(self, u, p):
+        self.creds = (u, p)
+
+    def reconnect_delay_set(self, **kw):
+        self.delays = kw
 
     def connect(self, host, port, keepalive=30):
         if FakeClient.connect_error:
             raise FakeClient.connect_error
         self.on_connect(self, None, {}, RC(FakeClient.connect_rc_failure))
 
-    def connect_async(self, host, port, keepalive=30): self.target = (host, port)
-    def loop_start(self): self.looping = True
-    def loop_stop(self): self.looping = False
-    def disconnect(self): self.disconnected = True
+    def connect_async(self, host, port, keepalive=30):
+        self.target = (host, port)
+
+    def loop_start(self):
+        self.looping = True
+
+    def loop_stop(self):
+        self.looping = False
+
+    def disconnect(self):
+        self.disconnected = True
 
     def subscribe(self, topic, qos=0):
         self.subscribed.append(topic)
@@ -49,7 +61,10 @@ class FakeClient:
     def publish(self, topic, payload, qos=0, properties=None):
         self.published.append((topic, json.loads(payload)))
         if topic in FakeClient.answers:
-            msg = SimpleNamespace(topic=properties.ResponseTopic, payload=json.dumps(FakeClient.answers[topic]).encode())
+            msg = SimpleNamespace(
+                topic=properties.ResponseTopic,
+                payload=json.dumps(FakeClient.answers[topic]).encode(),
+            )
             self.on_message(self, None, msg)
 
 
@@ -102,7 +117,9 @@ def test_pairing_unreachable():
 
 
 def test_pairing_connect_timeout(monkeypatch):
-    monkeypatch.setattr(FakeClient, "connect", lambda self, *a, **k: None)  # never calls on_connect
+    monkeypatch.setattr(
+        FakeClient, "connect", lambda self, *a, **k: None
+    )  # never calls on_connect
     with pytest.raises(tm.TitanMqttError, match="timed out"):
         tm.MqttPairing("tv", timeout=0.05).start()
 
@@ -115,8 +132,12 @@ def test_listener_subscribes_and_reports():
     lst.start()
     assert c.target == ("tv", 8883) and c.looping
     c.on_connect(c, None, {}, RC())
-    assert c.subscribed == [[("state/power", 0), ("channels/state", 0)]] and conn == [True]
-    c.on_message(c, None, SimpleNamespace(topic="state/power", payload=b'{"power": "standby"}'))
+    assert c.subscribed == [[("state/power", 0), ("channels/state", 0)]] and conn == [
+        True
+    ]
+    c.on_message(
+        c, None, SimpleNamespace(topic="state/power", payload=b'{"power": "standby"}')
+    )
     c.on_message(c, None, SimpleNamespace(topic="x", payload=b"not json"))
     c.on_message(c, None, SimpleNamespace(topic="x", payload=b"[1, 2]"))
     assert got == [("state/power", {"power": "standby"})]

@@ -1,24 +1,34 @@
 """Philips TV (Titan OS) integration."""
 
-from __future__ import annotations
-
 from typing import Any
 
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_MAC,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.httpx_client import get_async_client
 
-from homeassistant.const import CONF_MAC
-
 from .const import CONF_MQTT_PASSWORD, CONF_MQTT_USERNAME, DOMAIN, LOGGER
 from .coordinator import TitanConfigEntry, TitanCoordinator
 from .titan import TitanTV
+from .titan.mqtt import MqttListener
 
-PLATFORMS = [Platform.LIGHT, Platform.MEDIA_PLAYER, Platform.NUMBER, Platform.REMOTE, Platform.SENSOR]
+PLATFORMS = [
+    Platform.LIGHT,
+    Platform.MEDIA_PLAYER,
+    Platform.NUMBER,
+    Platform.REMOTE,
+    Platform.SENSOR,
+]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TitanConfigEntry) -> bool:
+    """Set up Philips TV (Titan OS) from a config entry."""
     tv = TitanTV(
         entry.data[CONF_HOST],
         entry.data[CONF_USERNAME],
@@ -48,6 +58,7 @@ async def _async_options_updated(hass: HomeAssistant, entry: TitanConfigEntry) -
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TitanConfigEntry) -> bool:
+    """Unload a config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         await entry.runtime_data.tv.close()
@@ -57,9 +68,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: TitanConfigEntry) -> bo
 async def _async_start_mqtt(
     hass: HomeAssistant, entry: TitanConfigEntry, coordinator: TitanCoordinator
 ) -> None:
-    """Opt-in push listener (Titan OS MQTT). Runs in paho's own thread;
-    callbacks are handed to the event loop."""
-    from .titan.mqtt import MqttListener
+    """Start the opt-in push listener (Titan OS MQTT).
+
+    It runs in paho's own thread; callbacks are handed to the event loop.
+    """
 
     def on_message(topic: str, payload: dict[str, Any]) -> None:
         hass.loop.call_soon_threadsafe(coordinator.handle_push, topic, payload)
@@ -86,8 +98,10 @@ async def _async_start_mqtt(
 
 
 def _update_wol_issue(hass: HomeAssistant, entry: TitanConfigEntry) -> None:
-    """Without a MAC address the TV cannot be switched on (it is unreachable
-    in standby) – tell the user how to fix it."""
+    """Raise or clear the repair issue for a missing MAC address.
+
+    Without it the TV cannot be switched on: in standby it is unreachable.
+    """
     issue_id = f"no_mac_{entry.entry_id}"
     if entry.data.get(CONF_MAC):
         ir.async_delete_issue(hass, DOMAIN, issue_id)

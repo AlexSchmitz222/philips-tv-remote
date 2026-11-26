@@ -15,17 +15,15 @@ Protocol as documented by github.com/bedirhanyildirim/philips-titan-os-55pml9019
 `listen` publishes nothing.
 """
 
-from __future__ import annotations
-
 import hashlib
 import hmac
 import json
+from pathlib import Path
 import queue
 import ssl
 import sys
 import time
 import uuid
-from pathlib import Path
 
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
@@ -38,7 +36,9 @@ CRED_FILE = Path(__file__).resolve().parents[1] / "mqtt_credentials.json"
 LISTEN_TOPICS = ["info", "channels/state", "state/power"]
 
 
-def make_client(username: str | None = None, password: str | None = None) -> mqtt.Client:
+def make_client(
+    username: str | None = None, password: str | None = None
+) -> mqtt.Client:
     cid = f"eos-{username or uuid.uuid4().hex[:12]}"
     c = mqtt.Client(CallbackAPIVersion.VERSION2, client_id=cid, protocol=mqtt.MQTTv5)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -50,7 +50,9 @@ def make_client(username: str | None = None, password: str | None = None) -> mqt
     return c
 
 
-def request(c: mqtt.Client, inbox: queue.Queue, topic: str, payload: dict, timeout: float = 10) -> dict:
+def request(
+    c: mqtt.Client, inbox: queue.Queue, topic: str, payload: dict, timeout: float = 10
+) -> dict:
     corr = uuid.uuid4().hex
     resp_topic = f"{topic}/{corr}"
     c.subscribe(resp_topic, qos=0)
@@ -74,7 +76,9 @@ def connect(c: mqtt.Client) -> queue.Queue:
     inbox: queue.Queue = queue.Queue()
     ready = queue.Queue()
     c.on_connect = lambda cl, u, f, rc, p=None: ready.put(rc)
-    c.on_message = lambda cl, u, m: inbox.put((m.topic, m.payload.decode(errors="replace")))
+    c.on_message = lambda cl, u, m: inbox.put(
+        (m.topic, m.payload.decode(errors="replace"))
+    )
     c.connect(HOST, PORT, keepalive=30)
     c.loop_start()
     rc = ready.get(timeout=10)
@@ -87,19 +91,31 @@ def pair() -> None:
     c = make_client()
     inbox = connect(c)
     start = request(c, inbox, "pairing/start", {"type": "mobile"})
-    print("pairing/start ->", {k: ("…" if k == "data" else v) for k, v in start.items()})
+    print(
+        "pairing/start ->", {k: ("…" if k == "data" else v) for k, v in start.items()}
+    )
     if "error" in start:
         raise SystemExit(f"Fehler: {start['error']}")
     challenge = start["data"]["challenge"]
     pin = input("PIN, die der Fernseher anzeigt: ").strip()
     result = hmac.new(pin.encode(), challenge.encode(), hashlib.sha256).hexdigest()
-    finish = request(c, inbox, "pairing/finish", {"username": str(uuid.uuid4()), "challenge_result": result})
+    finish = request(
+        c,
+        inbox,
+        "pairing/finish",
+        {"username": str(uuid.uuid4()), "challenge_result": result},
+    )
     c.loop_stop()
     c.disconnect()
     if "error" in finish:
         raise SystemExit(f"pairing/finish Fehler: {finish['error']}")
     data = finish["data"]
-    CRED_FILE.write_text(json.dumps({"host": HOST, "username": data["username"], "password": data["password"]}, indent=2))
+    CRED_FILE.write_text(
+        json.dumps(
+            {"host": HOST, "username": data["username"], "password": data["password"]},
+            indent=2,
+        )
+    )
     CRED_FILE.chmod(0o600)
     print(f"Gekoppelt. Zugangsdaten in {CRED_FILE}")
 
@@ -107,7 +123,9 @@ def pair() -> None:
 def listen(seconds: float = 20) -> None:
     creds = json.loads(CRED_FILE.read_text())
     c = make_client(creds["username"], creds["password"])
-    c.on_subscribe = lambda cl, u, mid, rcs, p=None: print("subscribe:", [str(r) for r in rcs], flush=True)
+    c.on_subscribe = lambda cl, u, mid, rcs, p=None: print(
+        "subscribe:", [str(r) for r in rcs], flush=True
+    )
     inbox = connect(c)
     c.subscribe([(t, 0) for t in LISTEN_TOPICS])
     end = time.time() + seconds

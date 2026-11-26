@@ -1,7 +1,5 @@
 """Base entity."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
@@ -9,7 +7,11 @@ from typing import Any, cast
 
 from homeassistant.const import CONF_MAC
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo, format_mac
+from homeassistant.helpers.device_registry import (
+    CONNECTION_NETWORK_MAC,
+    DeviceInfo,
+    format_mac,
+)
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -18,9 +20,12 @@ from .titan.client import TitanError
 
 
 class TitanEntity(CoordinatorEntity[TitanCoordinator]):
+    """Base entity of a Philips TV (Titan OS) device."""
+
     _attr_has_entity_name = True
 
     def __init__(self, coordinator: TitanCoordinator, key: str) -> None:
+        """Initialize the entity."""
         super().__init__(coordinator)
         entry = coordinator.config_entry
         base_id = entry.unique_id or entry.entry_id
@@ -40,6 +45,7 @@ class TitanEntity(CoordinatorEntity[TitanCoordinator]):
 
     @property
     def tv_on(self) -> bool:
+        """Return True if the TV is on."""
         return bool(self.coordinator.data and self.coordinator.data.on)
 
 
@@ -69,12 +75,14 @@ class LatestCommand:
     """
 
     def __init__(self) -> None:
+        """Initialize with no pending command."""
         self._lock = asyncio.Lock()
         self._job: Any = None
 
     async def submit(
         self, merge: Callable[[Any], Any], execute: Callable[[Any], Awaitable[None]]
     ) -> None:
+        """Merge a command into the pending one and run it when it is its turn."""
         self._job = merge(self._job)
         async with self._lock:
             job, self._job = self._job, None

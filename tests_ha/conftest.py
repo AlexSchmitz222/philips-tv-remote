@@ -26,7 +26,10 @@ def fake_tv():
     with (
         patch("custom_components.philips_titan.TitanTV", side_effect=make),
         patch("custom_components.philips_titan.config_flow.TitanTV", side_effect=make),
-        patch("custom_components.philips_titan.config_flow.arp_lookup", return_value="bc:c2:d9:64:15:b8"),
+        patch(
+            "custom_components.philips_titan.config_flow.arp_lookup",
+            return_value="bc:c2:d9:64:15:b8",
+        ),
         patch("custom_components.philips_titan.coordinator.wake") as wake,
     ):
         tv.wake = wake
