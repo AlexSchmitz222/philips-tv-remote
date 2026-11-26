@@ -1,101 +1,106 @@
-# Philips TV (Titan OS) – Home-Assistant-Integration
+# Philips TV (Titan OS) – Home Assistant integration
 
-Lokale Steuerung von Philips-Fernsehern mit **Titan OS**: Ambilight (Stile, feste Farbe, Helligkeit,
-Sättigung), Ein/Aus, Lautstärke, Fernbedienungstasten und der aktuelle Eingang. Alles läuft im lokalen Netz,
-ohne Cloud.
+*English · [Deutsch](README.de.md)*
 
-Die offizielle Integration `philips_js` ist für Android-Fernseher gebaut. Bei Titan OS stürzen die Fernseher
-dort beim Ambilight ab. Diese Integration verwendet nur Anfragen, die auf dem Gerät getestet sind
-(siehe [docs/api.md](docs/api.md)). Sie hält Mindestabstände zwischen Anfragen ein und sperrt Anfragen, von
-denen bekannt ist, dass sie den Fernseher aufhängen.
+Local control of Philips TVs running **Titan OS**: Ambilight (styles, fixed colour, brightness,
+saturation), power, volume, remote keys and the current input. Everything stays on your local network;
+no cloud.
 
-## Unterstützte Geräte
-- **Getestet:** Philips **65PQS8651/12**, Firmware 066.002.126.131, JointSpace API 6.1.
-- **Sollte funktionieren:** andere Philips-Fernseher mit Titan OS und JointSpace 6 mit PIN-Kopplung.
-  Die Ambilight-Menüknoten werden beim Start aus dem Fernseher gelesen, die Bezeichnungen mit und ohne Vorsilbe
-  `MLM_PHM_KEY_` werden erkannt. Rückmeldungen zu anderen Modellen sind willkommen.
-- **Nicht unterstützt:** Philips Android/Google TV (dafür gibt es `philips_js`) und ältere Saphi-Modelle.
+The official `philips_js` integration is built for Android TVs. On Titan OS, its Ambilight control made the
+TV used for this project crash. This integration only uses requests that were tested on the device
+(see [docs/api.md](docs/api.md)), keeps minimum gaps between requests and refuses requests that are known
+to hang the TV.
 
-## Funktionen
-| Entität | Funktion |
+## Supported devices
+- **Tested:** Philips **65PQS8651/12**, firmware 066.002.126.131, JointSpace API 6.1.
+- **Should work:** other Philips TVs with Titan OS and JointSpace 6 with PIN pairing. The Ambilight menu
+  nodes are read from the TV at start-up; menu names with and without the `MLM_PHM_KEY_` prefix are
+  recognised. Reports for other models are welcome.
+- **Not supported:** Philips Android/Google TV (use `philips_js`) and older Saphi models.
+
+## Features
+| Entity | What it does |
 |---|---|
-| `light.…_ambilight` | Ein/Aus, Effekte (Video: AI/Standard/Sports/Cinema/Game, Audio: Lumina/Party/Rhythm, Fixed colour), Farbe (feste Farbe), Helligkeit (gilt je Stil) |
-| `media_player.…` | Ein (Wake-on-LAN), Standby, Lautstärke setzen/±, Stummschalten, Play/Pause, Senderwahl, Quelle (`source`) |
-| `number.…_volume` | Lautstärke in den Stufen des Fernsehers (0–60); standardmäßig deaktiviert |
-| `number.…_ambilight_saturation` | Ambilight-Sättigung −2 … +2; Geräteeinstellung, standardmäßig deaktiviert |
-| `sensor.…_input` | aktueller Eingang: Startbildschirm/Web-Apps, Satellit, TV, HDMI/Extension, andere App |
-| `remote.…_remote` | Fernbedienungstasten senden, Ein/Aus |
-| Diagnose | Gerät → „Diagnose herunterladen“ (ohne Zugangsdaten, MAC, IP, Seriennummer) |
+| `light.…_ambilight` | On/off, effects (Video: AI/Standard/Sports/Cinema/Game, Audio: Lumina/Party/Rhythm, Fixed colour), colour (fixed colour), brightness (stored per style) |
+| `media_player.…` | On (Wake-on-LAN), standby, volume set/step, mute, play/pause, channel numbers, `source` |
+| `number.…_volume` | Volume in the TV's own steps (0–60); disabled by default |
+| `number.…_ambilight_saturation` | Ambilight saturation −2 … +2; configuration entity, disabled by default |
+| `sensor.…_input` | Current input: home screen/web apps, satellite, TV, HDMI/extension, other app |
+| `remote.…_remote` | Send remote keys, on/off |
+| Diagnostics | Device → *Download diagnostics* (credentials, MAC, IP and serial number redacted) |
 
-### Aktionen
-Die Integration bringt keine eigenen Aktionen mit, sie nutzt die Standardaktionen von HA:
-- **Taste senden:** `remote.send_command` mit z. B. `command: ["Home", "CursorDown", "Confirm"]`,
-  optional `num_repeats` und `delay_secs`. Erlaubt sind nur bekannte Tasten (z. B. `Standby`, `VolumeUp`,
-  `Mute`, `CursorUp/Down/Left/Right`, `Confirm`, `Back`, `Home`, `Source`, `WatchTV`, `ChannelStepUp/Down`,
+### Actions
+The integration adds no actions of its own; it uses Home Assistant's standard actions:
+- **Send keys:** `remote.send_command`, e.g. `command: ["Home", "CursorDown", "Confirm"]`, optionally
+  `num_repeats` and `delay_secs`. Only known keys are accepted (e.g. `Standby`, `VolumeUp`, `Mute`,
+  `CursorUp/Down/Left/Right`, `Confirm`, `Back`, `Home`, `Source`, `WatchTV`, `ChannelStepUp/Down`,
   `Digit0`–`Digit9`, `Play`, `Pause`, `PlayPause`, `Stop`, `Next`, `Previous`, `FastForward`, `Rewind`,
-  Farbtasten). Unbekannte Tasten werden abgelehnt.
-- **Sender wählen:** `media_player.play_media` mit `media_content_type: channel`, `media_content_id: "12"`.
-- **Ambilight:** `light.turn_on` mit `effect`, `hs_color` und/oder `brightness`.
+  colour keys). Unknown keys are rejected.
+- **Select a channel:** `media_player.play_media` with `media_content_type: channel`,
+  `media_content_id: "12"`.
+- **Ambilight:** `light.turn_on` with `effect`, `hs_color` and/or `brightness`.
 
 ## Installation
-**Über HACS:**
-1. HACS → ⋮ → *Benutzerdefinierte Repositories* → `https://github.com/AlexSchmitz222/philips-tv-remote`,
-   Typ **Integration**.
-2. *Philips TV (Titan OS)* suchen → Herunterladen → Home Assistant neu starten.
+Requires **Home Assistant 2026.10** or later (tested with 2026.10.4). Older versions: stay on 0.2.0.
 
-**Von Hand:** Den Ordner `custom_components/philips_titan` nach `/config/custom_components/` kopieren, zum
-Beispiel mit dem Samba- oder SSH-Add-on, und Home Assistant neu starten.
+**HACS:**
+1. HACS → ⋮ → *Custom repositories* → `https://github.com/AlexSchmitz222/philips-tv-remote`,
+   type **Integration**.
+2. Search for *Philips TV (Titan OS)* → Download → restart Home Assistant.
 
-## Einrichtung
-Der Fernseher wird im Netz meist **automatisch erkannt** (Zeroconf). Sonst: Einstellungen → Geräte & Dienste →
-Integration hinzufügen → **Philips TV (Titan OS)**. Der Fernseher muss dabei **an** sein.
+**Manually:** copy `custom_components/philips_titan` to `/config/custom_components/` (e.g. with the Samba
+or SSH add-on) and restart Home Assistant.
 
-| Feld | Bedeutung |
+## Setup
+The TV is usually **discovered automatically** (zeroconf). Otherwise: Settings → Devices & services →
+Add integration → **Philips TV (Titan OS)**. The TV has to be **on**.
+
+| Field | Meaning |
 |---|---|
-| Host | IP-Adresse oder Hostname des Fernsehers |
-| MAC-Adresse (optional) | Für das Einschalten per Wake-on-LAN. Wird automatisch ermittelt: aus dem ARP-Cache, sonst vom Fernseher (`network/devices`) |
-| PIN | Zeigt der Fernseher nach dem ersten Schritt an |
+| Host | IP address or host name of the TV |
+| MAC address (optional) | For switching on via Wake-on-LAN. Detected automatically: from the ARP cache, otherwise from the TV (`network/devices`) |
+| PIN | Shown on the TV after the first step |
 
-Hat sich die IP-Adresse geändert: Integration → ⋮ → **Neu konfigurieren**. Verwirft der Fernseher die
-Kopplung, fordert HA von selbst zur erneuten Kopplung auf.
+If the IP address changed: integration → ⋮ → **Reconfigure**. If the TV drops the pairing, Home Assistant
+asks you to pair again.
 
-**Wichtig:** Andere Integrationen, die denselben Fernseher abfragen (`philips_js`, `ha-philips-titanos`),
-deaktivieren. Parallele Abfragen erhöhen die Last.
+**Important:** disable other integrations that poll the same TV (`philips_js`, `ha-philips-titanos`).
+Parallel polling adds load.
 
-### Optionen
-Integration → **Konfigurieren**:
+### Options
+Integration → **Configure**:
 
-| Option | Standard | Bedeutung |
+| Option | Default | Meaning |
 |---|---|---|
-| Abfrageintervall | 5 s | Wie oft der Zustand gelesen wird (2–300 s), drei Leseanfragen pro Abfrage |
-| Ein/Aus und Eingangswechsel sofort per MQTT | aus | Zweite Kopplung mit dem MQTT-Dienst des Fernsehers (Port 8883). Der Fernseher zeigt eine PIN und nennt das „Titan OS App“. Danach erscheinen Standby und Eingangswechsel sofort in HA. Häkchen entfernen verwirft die Kopplung |
+| Polling interval | 5 s | How often the state is read (2–300 s), three read requests per poll |
+| Instant on/off and input changes via MQTT | off | Second pairing with the TV's MQTT service (port 8883). The TV shows a PIN and calls this the "Titan OS app". Afterwards standby and input changes appear immediately. Unticking discards the pairing |
 
-## Wie die Daten aktualisiert werden
-- **Abfrage:** alle 5 s (einstellbar) Ambilight-Zustand (ein Menü-Lesebefehl), Lautstärke und Eingang.
-- **Nach Befehlen** zeigt HA das erwartete Ergebnis sofort an, die nächste Abfrage bestätigt es.
-- **Schutz des Fernsehers:** Zwischen Leseanfragen liegen mindestens 0,5 s, zwischen Schreibbefehlen 1,5 s,
-  zwischen Tasten 1 s. Schnell aufeinanderfolgende Befehle (Klicken, Ziehen am Farbrad oder Regler) werden
-  zusammengefasst. Hängt die API, pausiert die Integration mit wachsender Wartezeit (30 s bis 5 min).
-- **Optional per MQTT:** Standby und Eingangswechsel kommen per Push.
-- **Standby:** Dann ist der Fernseher im Netz nicht erreichbar, HA zeigt ihn als „aus“. Ambilight, Sensor und
-  Regler sind dann nicht verfügbar.
+## How data is updated
+- **Polling:** every 5 s (configurable): Ambilight state (one menu read), volume and input.
+- **After commands** Home Assistant shows the expected result right away; the next poll confirms it.
+- **Protecting the TV:** at least 0.5 s between reads, 1.5 s between setting writes, 1 s between keys.
+  Rapid commands (clicking, dragging the colour wheel or a slider) are coalesced. If the API stops
+  answering, the integration backs off (30 s up to 5 min).
+- **Optional MQTT push:** standby and input changes arrive immediately.
+- **Standby:** the TV is unreachable on the network and shown as off; Ambilight, the sensor and the numbers
+  are unavailable.
 
-## Beispiele und Anwendungsfälle
-**Blueprints** zum Importieren (Einstellungen → Automationen → Blueprints → Blueprint importieren):
+## Examples and use cases
+**Blueprints** to import (Settings → Automations → Blueprints → Import blueprint):
 
-| Blueprint | Wirkung |
+| Blueprint | Effect |
 |---|---|
-| [Ambilight-Effekt je Eingang](blueprints/automation/philips_titan/ambilight_per_input.yaml) | z. B. HDMI → „Video: Game“, Startbildschirm → „Fixed colour“ |
-| [Licht an, wenn der Fernseher ausgeht](blueprints/automation/philips_titan/lights_when_tv_off.yaml) | Lampen/Szene einschalten, optional nur nach Sonnenuntergang |
+| [Ambilight effect per input](blueprints/automation/philips_titan/ambilight_per_input.yaml) | e.g. HDMI → "Video: Game", home screen → "Fixed colour" |
+| [Lights on when the TV turns off](blueprints/automation/philips_titan/lights_when_tv_off.yaml) | Turn on lights/a scene, optionally only after sunset |
 
-Import-URLs: `https://github.com/AlexSchmitz222/philips-tv-remote/blob/main/blueprints/automation/philips_titan/ambilight_per_input.yaml`
-und `…/lights_when_tv_off.yaml` (funktioniert, wenn das Repository öffentlich ist).
+Import URLs: `https://github.com/AlexSchmitz222/philips-tv-remote/blob/main/blueprints/automation/philips_titan/ambilight_per_input.yaml`
+and `…/lights_when_tv_off.yaml`.
 
-**Automation: Ambilight bei Musik auf Audio umschalten**
+**Automation: audio Ambilight while music plays**
 ```yaml
 triggers:
   - trigger: state
-    entity_id: media_player.spotify   # anpassen
+    entity_id: media_player.spotify   # adjust
     to: playing
 actions:
   - action: light.turn_on
@@ -103,7 +108,7 @@ actions:
     data: { effect: "Audio: Rhythm" }
 ```
 
-**Skript: Fernseher an und auf Sender 5004**
+**Script: switch the TV on and tune to channel 5004**
 ```yaml
 sequence:
   - action: media_player.turn_on
@@ -115,59 +120,60 @@ sequence:
     data: { media_content_type: channel, media_content_id: "5004" }
 ```
 
-## Bekannte Einschränkungen
-- **Einschalten:** Im Standby ist der Fernseher nicht erreichbar. Einschalten geht nur per Wake-on-LAN aus
-  demselben Netz, und nur wenn die MAC-Adresse bekannt ist. Fehlt sie, meldet HA einen Reparaturhinweis.
-- **Wiedergabe:** Der Wiedergabestatus wird nicht gemeldet, der Media Player zeigt nur „an“/„aus“. An eine
-  Set-top-Box per HDMI-CEC kommen nur Play/Pause an, Stop/Weiter/Zurück/Spulen nicht.
-- **Eingang:** Die API unterscheidet HDMI 1–4 nicht. Netflix, YouTube, AirPlay und Medien melden alle „andere App“.
-- **Apps und Quellen:** Liste und Umschalten sind von Titan OS gesperrt (403).
-- **Ambilight-Farben:** Die Farben der LEDs sind nicht auslesbar (`ambilight/processed` liefert nur Nullen).
-  Die feste Farbe wird deshalb gespeichert und nach dem Standby erneut gesendet.
-- **Bildschirm aus** (`screenstate`): Der Befehl wird angenommen, aber ignoriert.
-- **Stile:** AI und Cinema melden intern beide „Natural“. Unterschieden werden sie über den Menüknoten.
-- **Gesperrt:** `GET ambilight/lounge` hängt die API auf und wird von der Bibliothek abgelehnt.
+## Known limitations
+- **Switching on:** in standby the TV is unreachable. It can only be woken via Wake-on-LAN from the same
+  network, and only if its MAC address is known; otherwise Home Assistant shows a repair issue.
+- **Playback:** the TV does not report a playback state; the media player only knows on/off. A set-top box
+  on HDMI-CEC only receives play/pause, not stop/next/previous/fast-forward/rewind.
+- **Input:** HDMI 1–4 cannot be told apart. Netflix, YouTube, AirPlay and media all report "other app".
+- **Apps and sources:** listing and switching are blocked by Titan OS (403).
+- **Ambilight colours:** the LED colours cannot be read (`ambilight/processed` returns only zeros), so the
+  fixed colour is remembered and re-sent after standby.
+- **Screen off** (`screenstate`): accepted by the TV but ignored.
+- **Styles:** AI and Cinema both report "Natural" internally; they are told apart by the menu node.
+- **Per style:** brightness and saturation are stored per style by the TV.
+- **Blocked:** `GET ambilight/lounge` hangs the API and is refused by the library.
 
-## Fehlerbehebung
-| Problem | Lösung |
+## Troubleshooting
+| Problem | Solution |
 |---|---|
-| Einrichtung: „Keine Verbindung“ | Fernseher einschalten (im Standby ist er nicht erreichbar), IP prüfen |
-| „Falsche PIN“ | Der Fernseher zeigt eine neue PIN an, diese eingeben |
-| „Kein Philips-Fernseher mit Titan OS“ | Android-/Google-TV-Modelle: `philips_js` verwenden |
-| Fernseher reagiert gar nicht mehr | API hängt: Fernseher kurz vom Strom trennen. Die Integration pausiert in der Zwischenzeit von selbst |
-| Fernseher lässt sich nicht einschalten | MAC-Adresse fehlt (Reparaturhinweis) oder Wake-on-LAN am Fernseher aus. HA muss im selben Netz sein |
-| Werte hinken hinterher | Abfrageintervall in den Optionen verkleinern, oder den MQTT-Push aktivieren |
-| Fehlerbericht | Debug-Logging aktivieren (Integration → ⋮), Diagnose herunterladen und beides anhängen |
+| Setup: "Cannot connect" | Switch the TV on (in standby it is unreachable), check the IP |
+| "Wrong PIN" | The TV now shows a new PIN; enter that one |
+| "Not a Philips TV with Titan OS" | Android/Google TV models: use `philips_js` |
+| TV does not react at all | The API hangs: unplug the TV briefly. The integration pauses by itself meanwhile |
+| TV cannot be switched on | MAC address missing (repair issue) or Wake-on-LAN off on the TV; Home Assistant must be on the same network |
+| Values lag behind | Lower the polling interval in the options, or enable the MQTT push |
+| Bug report | Enable debug logging (integration → ⋮), download diagnostics and attach both |
 
-## Entfernen
-1. Einstellungen → Geräte & Dienste → *Philips TV (Titan OS)* → ⋮ → **Löschen**.
-2. Über HACS installiert: HACS → *Philips TV (Titan OS)* → ⋮ → **Entfernen**, dann HA neu starten.
-   Von Hand installiert: den Ordner `custom_components/philips_titan` löschen.
-3. Die Zugangsdaten werden mit dem Eintrag gelöscht. Bietet der Fernseher in seinen Einstellungen eine Liste
-   gekoppelter Geräte oder Apps an, lässt sich die Kopplung dort zusätzlich entfernen (nicht geprüft, ob Titan OS
-   das anbietet).
+## Removal
+1. Settings → Devices & services → *Philips TV (Titan OS)* → ⋮ → **Delete**.
+2. Installed via HACS: HACS → *Philips TV (Titan OS)* → ⋮ → **Remove**, then restart Home Assistant.
+   Installed manually: delete `custom_components/philips_titan`.
+3. The credentials are deleted with the entry. If the TV lists paired devices or apps in its settings, you
+   can also remove the pairing there (not verified whether Titan OS offers this).
 
 ## Releases
-Versionen stehen in [CHANGELOG.md](CHANGELOG.md). Neue Version:
-1. `version` in `custom_components/philips_titan/manifest.json` (und `pyproject.toml`) erhöhen,
-   Abschnitt in `CHANGELOG.md` ergänzen, committen.
-2. `git tag vX.Y.Z && git push && git push --tags`. Der Workflow `release.yml` prüft, dass Tag und Manifest
-   übereinstimmen, und legt das GitHub-Release an.
+Versions are listed in [CHANGELOG.md](CHANGELOG.md). To release:
+1. Bump `version` in `custom_components/philips_titan/manifest.json` (and `pyproject.toml`), add a
+   section to `CHANGELOG.md`, commit.
+2. `git tag vX.Y.Z && git push && git push --tags`. The `release.yml` workflow checks that tag and manifest
+   match and creates the GitHub release.
 
-## Entwicklung
+## Development
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e ".[mqtt]" pytest   # Bibliothek + CLI „titan“
+python3 -m venv .venv && .venv/bin/pip install -e ".[mqtt]" pytest    # library + "titan" CLI
 python3 -m venv .venv-ha && .venv-ha/bin/pip install -e ".[mqtt,dev]"
-./scripts/bundle_lib.sh                                                 # Bibliothek in die Integration kopieren
+./scripts/bundle_lib.sh                                                 # copy the library into the integration
 .venv-ha/bin/python -m pytest tests tests_ha --cov=custom_components/philips_titan --cov=src/philips_titan
 .venv-ha/bin/mypy custom_components/philips_titan src/philips_titan     # strict
 .venv-ha/bin/ruff check && .venv-ha/bin/ruff format --check           # HA core rules (ruff.toml)
-TITAN_LIVE=1 .venv-ha/bin/python -m pytest -s tests_ha/test_live.py      # gegen den echten Fernseher
+TITAN_LIVE=1 .venv-ha/bin/python -m pytest -s tests_ha/test_live.py      # against the real TV
+pre-commit install                                                      # optional: run the checks before each commit
 ```
-Die Bibliothek liegt in `src/philips_titan`. `custom_components/philips_titan/titan` ist eine Kopie davon,
-die CI prüft, dass beide übereinstimmen. Der Stand der Home-Assistant-Quality-Scale steht in
+The library lives in `src/philips_titan`; `custom_components/philips_titan/titan` is a copy that CI checks
+against it. The Home Assistant quality scale status is in
 [quality_scale.yaml](custom_components/philips_titan/quality_scale.yaml).
 
-## Lizenz
-MIT, siehe [LICENSE](LICENSE). Nicht mit Philips/TP Vision oder Titan OS verbunden. „Philips“, „Ambilight“ und
-„Titan OS“ sind Marken ihrer Inhaber.
+## License
+MIT, see [LICENSE](LICENSE). Not affiliated with Philips/TP Vision or Titan OS. "Philips", "Ambilight" and
+"Titan OS" are trademarks of their respective owners.

@@ -10,6 +10,8 @@
   and the Ambilight colour readout (`ambilight/processed` only returns zeros on Titan OS).
 - Docs: menu writes also work without `"version": 1` (re-tested); API notes reorganised.
 - CI: lint with ruff; test artefacts (`.coverage`) no longer tracked.
+- Documentation in English (`README.md`, `docs/api.md`); German README in `README.de.md`.
+- Dependabot for GitHub Actions and pip; pre-commit hooks (ruff, mypy, library copy).
 
 ## 0.2.0
 

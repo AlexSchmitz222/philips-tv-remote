@@ -1,0 +1,27 @@
+# Uses the tools installed in the development environment (see README, "Development"):
+#   pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: ruff format
+        entry: ruff format
+        language: system
+        types: [python]
+      - id: ruff-check
+        name: ruff check (Home Assistant core rules)
+        entry: ruff check --fix
+        language: system
+        types: [python]
+      - id: bundle-library
+        name: library copy in the integration is up to date
+        entry: ./scripts/bundle_lib.sh
+        language: system
+        pass_filenames: false
+        files: ^src/philips_titan/
+      - id: mypy
+        name: mypy (strict)
+        entry: mypy custom_components/philips_titan src/philips_titan
+        language: system
+        pass_filenames: false
+        types: [python]
