@@ -184,5 +184,7 @@ against it. The Home Assistant quality scale status is in
 [quality_scale.yaml](custom_components/philips_titan/quality_scale.yaml).
 
 ## License
-MIT, see [LICENSE](LICENSE). Not affiliated with Philips/TP Vision or Titan OS. "Philips", "Ambilight" and
+Copyright (c) 2026 Alex Schmitz. [CC BY-NC 4.0](LICENSE): free to share and adapt for non-commercial
+purposes with attribution (not an OSI open-source licence). Releases up to 0.2.0 were published under MIT.
+Not affiliated with Philips/TP Vision or Titan OS. "Philips", "Ambilight" and
 "Titan OS" are trademarks of their respective owners.

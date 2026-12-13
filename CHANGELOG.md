@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Licence changed from MIT to CC BY-NC 4.0 (attribution, non-commercial). Releases up to 0.2.0 stay under MIT.
 - **Per-model quirks** (`quirks.py`): request spacing, refused requests and how muting works are defined per
   chassis (entry `TPN266E` for the 65PQS8651); unknown models get the cautious defaults. Applied as soon as the
   chassis is known, also if the TV was off at setup.

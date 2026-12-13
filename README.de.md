@@ -185,5 +185,7 @@ die CI prüft, dass beide übereinstimmen. Der Stand der Home-Assistant-Quality-
 [quality_scale.yaml](custom_components/philips_titan/quality_scale.yaml).
 
 ## Lizenz
-MIT, siehe [LICENSE](LICENSE). Nicht mit Philips/TP Vision oder Titan OS verbunden. „Philips“, „Ambilight“ und
+Copyright (c) 2026 Alex Schmitz. [CC BY-NC 4.0](LICENSE): frei teilbar und anpassbar für nicht
+kommerzielle Zwecke bei Namensnennung (keine OSI-Open-Source-Lizenz). Versionen bis 0.2.0 wurden unter MIT veröffentlicht.
+Nicht mit Philips/TP Vision oder Titan OS verbunden. „Philips“, „Ambilight“ und
 „Titan OS“ sind Marken ihrer Inhaber.
